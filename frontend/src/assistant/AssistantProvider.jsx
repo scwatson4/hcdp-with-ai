@@ -390,8 +390,9 @@ export function AssistantProvider({ children }) {
       const opened = actions.find((a) => a.type === 'open' && typeof a.url === 'string')
       const destination = data.destination && typeof data.destination === 'object' ? data.destination : null
       const id = nextId()
-      setMessages((m) => [...m, { id, role: 'assistant', content: data.reply || '', intent: data.intent, actions, alternatives, options: data.options }])
-      patchLog(lkey, { pending: false, mid: id, reply: data.reply || '', intent: data.intent, actions, alternatives, options: Array.isArray(data.options) ? data.options : undefined,
+      const fallback = data.fallback === true   // V3-N18 C: keyword matches from the server, not an AI answer
+      setMessages((m) => [...m, { id, role: 'assistant', content: data.reply || '', intent: data.intent, actions, alternatives, options: data.options, ...(fallback ? { fallback } : {}) }])
+      patchLog(lkey, { pending: false, mid: id, reply: data.reply || '', intent: data.intent, actions, alternatives, options: Array.isArray(data.options) ? data.options : undefined, ...(fallback ? { fallback } : {}),
         path: nav ? nav.path : null, overview: nav && !data.off_topic ? { status: 'pending' } : null })
       // 13 Oct (D1): a data ask carries a download offer for the page it opens (the OfferCard on /data/api); any other answer clears it.
       if (data.intent === 'download' && data.download && nav) noteDownload(id, data.download, nav.path)

@@ -806,6 +806,7 @@ Response:
 {
   "intent": "navigate" | "analysis" | "info" | "clarify",
   "off_topic": true,                      // only on the scope guard's reply (intent info, the fixed sentence)
+  "fallback": true,                       // only on a reply built by keyword (the model failed or today's budget is spent): the site tags it "Keyword matches" (V3-N18 C, 11 Nov 2026)
   "reply": "one or two sentences, plain words",
   "actions": [
     { "type": "navigate", "path": "/viewer/rainfall/day/2026-09-07/kauai" },

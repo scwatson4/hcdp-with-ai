@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ExternalLink, Link2 } from 'lucide-react'
 import { PAGE_LOAD, useAssistant } from './AssistantProvider'
-import { HandoffReply } from './AssistantPanel'
+import { HandoffReply, KeywordTag } from './AssistantPanel'
 import { SummaryBlock } from './AISummary'
 import TileChoice from './TileChoice'
 import { AnswerFeedback } from '../feedback/Thumbs'
@@ -21,6 +21,7 @@ export const CHAT_SCROLL = 'data-chat-scroll'   // the attribute on the box that
 export const messageOf = (x) => ({
   id: x.load === PAGE_LOAD && x.mid != null ? x.mid : `kept-${x.key}`, role: 'assistant', content: x.reply || '', intent: x.intent,
   actions: Array.isArray(x.actions) ? x.actions : [], alternatives: Array.isArray(x.alternatives) ? x.alternatives : [], options: Array.isArray(x.options) ? x.options : undefined,
+  ...(x.fallback ? { fallback: true } : {}),
 })
 
 /** An exchange's overview in SummaryBlock's shape. */
@@ -59,7 +60,7 @@ function Exchange({ x, open, onToggle }) {
       {!x.pending && (
         <div className="flex justify-start" data-testid="assistant-bubble">
           <div className="w-full min-w-0 rounded-lg border border-border bg-surface px-3 py-2 text-sm leading-relaxed">
-            {x.intent === 'analysis' ? <HandoffReply m={m} /> : <p data-testid="chat-reply">{x.reply}</p>}
+            {x.intent === 'analysis' ? <HandoffReply m={m} /> : <p data-testid="chat-reply">{x.fallback && <KeywordTag />}{x.reply}</p>}
             {opens.map((a, j) => (
               <div key={j} className="mt-2"><a className="inline-flex items-center gap-1 rounded-md border border-border bg-canvas px-2.5 py-1 text-xs font-medium hover:border-foreground [@media(pointer:coarse)]:min-h-11" href={a.url} target="_blank" rel="noopener noreferrer">{a.blocked ? 'Your browser blocked the new tab — open it here' : 'Opened in a new tab — open again'} <ExternalLink className="h-3 w-3" aria-hidden="true" /></a></div>
             ))}

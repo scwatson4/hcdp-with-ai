@@ -366,3 +366,12 @@ def test_prompt_states_hcdps_rainfall_switch_at_1990():
     s = nav.system_prompt({"path": "/"})
     assert "Rainfall months before January 1990 are the legacy maps: /viewer/rainfall-legacy/month/YYYY-MM/statewide" in s
     assert "HCDP's own rule (its Monthly Climate Summary switches there)" in s
+
+
+def test_keyword_fallback_is_flagged_for_the_tag():
+    """V3-N18 C (11 Nov 2026): a reply built by keyword when the model fails says so in `fallback`; an AI reply does not."""
+    nav = Navigator(FakeLLM(error=RuntimeError("down")), SEED_CATALOG, today=dt.date(2026, 9, 25))
+    out = nav.respond("rainfall map", [], {"path": "/"})
+    assert out["fallback"] is True and out["error"] == "RuntimeError"
+    ok = Navigator(FakeLLM({"intent": "info", "reply": "ok", "actions": [], "alternatives": []}), SEED_CATALOG, today=dt.date(2026, 9, 25))
+    assert "fallback" not in ok.respond("rainfall map", [], {"path": "/"})

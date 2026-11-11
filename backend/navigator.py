@@ -948,4 +948,5 @@ Respond with ONLY a JSON object:
         reply = "The navigator is not answering right now, so here are the closest matches by keyword." if alts else "The navigator is not answering right now. Try again in a moment, or start from Access Data."
         if not alts:
             alts = [{"title": "Access Data", "url": "/data", "why": "maps and downloads"}, {"title": "Hawaiʻi Mesonet", "url": "/mesonet", "why": "live station readings"}]
-        return {"intent": "info", "reply": reply, "actions": [], "alternatives": alts, "minimize": False}
+        # `fallback` (V3-N18 C, 11 Nov 2026): the site tags this reply "Keyword matches", so nobody takes it for an AI answer.
+        return {"intent": "info", "reply": reply, "actions": [], "alternatives": alts, "minimize": False, "fallback": True}

@@ -305,6 +305,30 @@ describe('the AI overview on a mirrored page', () => {
     expect(within(block).queryByTestId('ai-summary-dismiss')).toBeNull()
   })
 
+  it('ends its last row with "Updated <date>" and a Refresh that fetches the newest copy past the cache, staying open (QB-O3 C)', async () => {
+    pages['/about/history'] = { ...HISTORY, overview: OVERVIEW }
+    renderAt('/about/history')
+    await flush(10)
+    fireEvent.click(screen.getByTestId('ai-overview-toggle'))
+    await flush(10)
+    expect(screen.getByTestId('ai-summary-updated')).toHaveTextContent(/^Updated 13 Oct( 2026)? · Refresh$/)
+    pages['/about/history'] = { ...HISTORY, overview: { ...OVERVIEW, generated_at: '2026-11-03T01:00:00+00:00' } }
+    const n = fetch.mock.calls.length
+    fireEvent.click(screen.getByTestId('ai-summary-refresh'))
+    await flush(10)
+    const again = fetch.mock.calls.slice(n).find(([u]) => u.startsWith('/api/portal/page?path='))
+    expect(again[1].cache).toBe('no-cache')
+    expect(screen.getByTestId('ai-summary-updated')).toHaveTextContent(/Updated 2 Nov/)
+    expect(screen.getByTestId('ai-summary')).toHaveAttribute('data-open', 'true')
+  })
+
+  it('formats the date in Hawaiʻi time, with the year only when it is not this year', async () => {
+    const { updatedDate } = await import('./MirroredPage')
+    expect(updatedDate('2026-11-03T01:00:00+00:00', new Date('2026-11-11T00:00:00Z'))).toBe('2 Nov')
+    expect(updatedDate('2025-11-03T20:00:00+00:00', new Date('2026-11-11T00:00:00Z'))).toBe('3 Nov 2025')
+    expect(updatedDate('', new Date())).toBe('')
+  })
+
   it('hands the page’s follow-ups to the docked bar’s ghost', async () => {
     pages['/about/history'] = { ...HISTORY, overview: OVERVIEW }
     renderAt('/about/history')

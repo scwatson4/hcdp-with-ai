@@ -60,7 +60,15 @@ export function copiedDate(iso) {
 }
 
 /** The page's cached overview (QB-O1 B) shaped like the provider's per-question one, for AISummary's fallback. */
-export function pageOverview(record, pathname) {
+/** "3 Nov" (and the year when it is not this year, in Hawaiʻi) for the overview's "Updated" tag (QB-O3 C). */
+export function updatedDate(iso, now = new Date()) {
+  const d = new Date(iso)
+  if (!iso || Number.isNaN(d.getTime())) return ''
+  const year = (x) => x.toLocaleDateString('en-US', { year: 'numeric', timeZone: 'Pacific/Honolulu' })
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(year(d) !== year(now) ? { year: 'numeric' } : {}), timeZone: 'Pacific/Honolulu' })
+}
+
+export function pageOverview(record, pathname, refresh = record?.refresh) {
   const ov = record?.overview
   const chunks = Array.isArray(ov?.chunks) ? ov.chunks.filter((c) => typeof c === 'string' && c.trim()) : []
   if (!chunks.length) return null
@@ -71,6 +79,8 @@ export function pageOverview(record, pathname) {
     id: `page:${pathname}:${ov.generated_at || ''}`, path: pathname, page: true, status: 'ready', ask: '', reply: '', requestId: null,
     chunks, cites: citesOf(ov.cites, chunks.length), more, moreCites: citesOf(ov.more_cites, more.length), sources,
     followups: (Array.isArray(ov.followups) ? ov.followups : []).filter((f) => typeof f === 'string' && f.trim()).slice(0, 3), alternatives: [],
+    // QB-O3 C (11 Nov 2026): when the cached overview was written, and a way to fetch the newest one
+    updated: updatedDate(ov.generated_at), ...(typeof refresh === 'function' ? { refresh } : {}),
   }
 }
 
@@ -189,7 +199,7 @@ export default function MirroredPage({ path: forced, top = null, after = null, o
   const [root, setRoot] = useState(null)
   usePageHead(record?.title, record?.url)
   useHashScroll(root)
-  const fallback = useMemo(() => pageOverview(record, pathname), [record, pathname])
+  const fallback = useMemo(() => pageOverview(record, pathname, state.refresh), [record, pathname, state.refresh])
   usePageFollowups(fallback)
   const loading = state.status === 'loading' && !record
   usePageLoading(loading)

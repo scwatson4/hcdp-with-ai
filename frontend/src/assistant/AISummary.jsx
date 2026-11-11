@@ -52,8 +52,10 @@ export default function AISummary({ className, scrollIntoView = false, fallback 
   const answer = summary && summary.path === pathname ? summary : null
   const shown = answer || (fallback && fallback.path === pathname ? fallback : null)
   if (!shown) return null
-  const open = choice && choice.id === shown.id ? choice.open : defaultOpen(shown)
-  const toggle = () => setChoice({ id: shown.id, open: !open })
+  // a refreshed page overview (a newer copy, a new id) keeps the visitor's open or closed (QB-O3 C)
+  const same = choice && (choice.id === shown.id || (choice.page && shown.page && choice.path === shown.path))
+  const open = same ? choice.open : defaultOpen(shown)
+  const toggle = () => setChoice({ id: shown.id, path: shown.path, page: Boolean(shown.page), open: !open })
   return (
     <SummaryBlock key={shown.id} summary={shown} open={open} onToggle={toggle} send={assistant?.send} choose={assistant?.choose}
       reportWrongPage={answer ? assistant.reportWrongPage : null} className={className} scrollIntoView={Boolean(answer) && scrollIntoView} />
@@ -165,6 +167,24 @@ export function citedSources(sources = [], cites = [], moreCites = []) {
   const number = new Map()
   sources.forEach((s, i) => { if (used.has(i + 1)) { number.set(i + 1, list.length + 1); list.push({ n: list.length + 1, source: s }) } })
   return { list, number }
+}
+
+/** QB-O3 C (11 Nov 2026): a page's cached overview ends its last row with a quiet "Updated 3 Nov" and a Refresh that
+ *  fetches the newest copy from the server (it writes nothing). An answer's overview was written just now: no date. */
+function Updated({ date, refresh }) {
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!busy) return undefined
+    const t = window.setTimeout(() => setBusy(false), 1200)
+    return () => window.clearTimeout(t)
+  }, [busy])
+  return (
+    <p className="ml-auto text-[12px] text-subtle" data-testid="ai-summary-updated">
+      Updated {date}
+      {refresh && <>{' · '}<button type="button" disabled={busy} onClick={() => { setBusy(true); refresh() }} title="Fetch the newest copy of this overview"
+        className="underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 [@media(pointer:coarse)]:min-h-11" data-testid="ai-summary-refresh">{busy ? 'Refreshing…' : 'Refresh'}</button></>}
+    </p>
+  )
 }
 
 /** The superscript source links after a sentence. */
@@ -317,6 +337,7 @@ export function SummaryBlock({ summary, open = true, onToggle, send, choose, rep
               </button>
             )}
             {!chat && <OverviewFeedback summary={summary}>{reportWrongPage && <WrongPage summary={summary} send={send} choose={choose} reportWrongPage={reportWrongPage} />}</OverviewFeedback>}
+            {!chat && summary.page && summary.updated && <Updated date={summary.updated} refresh={summary.refresh} />}
           </div>}
         </>
       )}

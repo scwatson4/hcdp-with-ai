@@ -358,14 +358,68 @@ def format_viewer_options(opts: dict, period: str) -> str:
     return "&".join(parts)
 
 
-def parse_viewer_path(path: str) -> dict | None:
-    """A viewer address the grammar accepts (aliases resolved, options typed), else None.
-    The result carries dataset/period/date/extent as canonical slugs plus `opts` and `canonical`."""
-    base, _, query = path.partition("?")
-    m = _VIEWER_RE.match(base)
-    if not m:
+_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+
+
+def _month_index(s: str) -> int | None:
+    t = (s or "").lower()
+    return next((i + 1 for i, m in enumerate(_MONTHS) if t == m or t == m[:3]), None)
+
+
+def parse_date_segments(segs: list[str], calendar: bool = True) -> str | None:
+    """Python twin of urlGrammar.parseDateSegments (VW-V7 A, 11 Nov 2026): 2025-10-21 · 2025-10 · 2025/10/21 ·
+    october/21/2025 · 2025/october/21 · oct/2025 → 'YYYY-MM-DD' or 'YYYY-MM', else None."""
+    parts = [p for s in segs for p in re.split(r"[-/]", str(s)) if p]
+    if not parts:
         return None
-    d = m.groupdict()
+    y = m = d = None
+    names = [p for p in parts if _month_index(p)]
+    nums = [p for p in parts if not _month_index(p)]
+    if len(names) == 1:
+        m = _month_index(names[0])
+    for i, n in enumerate(nums):
+        if not n.isdigit():
+            return None
+        v = int(n)
+        if len(n) == 4:
+            y = v
+        elif m is None and 1 <= v <= 12 and len(nums) >= 2 and y is None and not names:
+            m = v
+        elif m is None and 1 <= v <= 12 and (y is not None or nums.index(n) == 1):
+            m = v
+        elif 1 <= v <= 31:
+            d = v
+    if y is None or m is None:
+        return None
+    if calendar and d is not None:
+        try:
+            dt.date(y, m, d)
+        except ValueError:
+            return None
+    return f"{y}-{m:02d}-{d:02d}" if d is not None else f"{y}-{m:02d}"
+
+
+def _viewer_parts(base: str) -> dict | None:
+    """{dataset, period, date, extent} as typed, from /viewer/<dataset>/<period>/<date segments…>/<extent>."""
+    m = _VIEWER_RE.match(base)
+    if m:
+        return m.groupdict()
+    from urllib.parse import unquote
+    segs = [unquote(x).lower() for x in base.strip("/").split("/")]
+    if len(segs) < 5 or segs[0] != "viewer":
+        return None
+    date = parse_date_segments(segs[3:-1])
+    return {"dataset": segs[1], "period": segs[2], "date": date, "extent": segs[-1]} if date else None
+
+
+def parse_viewer_path(path: str) -> dict | None:
+    """A viewer address the grammar accepts (aliases resolved, options typed; a date may be spelled as the frontend
+    accepts it, e.g. october/21/2025), else None. The result carries dataset/period/date/extent as canonical slugs plus
+    `opts` and `canonical`."""
+    base, _, query = path.partition("?")
+    d = _viewer_parts(base)
+    if not d:
+        return None
     dataset = d["dataset"] if d["dataset"] in DATASETS else DATASET_ALIASES.get(d["dataset"])
     period = d["period"] if d["period"] in ("month", "day") else PERIOD_ALIASES.get(d["period"])
     extent = d["extent"] if d["extent"] in EXTENTS else EXTENT_ALIASES.get(d["extent"])

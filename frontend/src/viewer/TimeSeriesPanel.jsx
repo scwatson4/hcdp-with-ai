@@ -11,6 +11,7 @@
 // the selection's push. Loaded lazily by ViewerPage, so uPlot only downloads
 // once something is selected.
 
+import ComputedTag from './ComputedTag'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
@@ -491,7 +492,8 @@ export default function TimeSeriesPanel({ v, selection, onRange, onPeriod, onClo
             ))}
           </dl>
           <p className="mt-1.5 flex items-center gap-1.5 text-[12px] text-subtle">
-            <Badge variant="muted" className="px-1.5 py-0 text-[12px] font-normal" data-testid="stats-provenance">{provenance}</Badge>
+            <ComputedTag label={provenance} testid="stats-provenance"
+              how={`Worked out in this browser from HCDP's published ${selection.kind === 'station' ? 'station' : 'gridded'} values for the ${stats.count.toLocaleString('en-US')} ${stepWord} in view, each time the view changes. HCDP does not publish these statistics.`} />
             <span>for the dates in view — drag or scroll on the chart to zoom.</span>
           </p>
         </div>

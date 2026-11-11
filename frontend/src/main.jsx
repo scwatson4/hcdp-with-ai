@@ -1,3 +1,4 @@
+import { ContentKinds } from './viewer/ComputedTag'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
@@ -26,7 +27,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Routes>
             <Route element={<App />}>
               <Route index element={<Landing />} />
-              <Route path="about" element={<Mirror />} />
+              <Route path="about" element={<Mirror after={<ContentKinds />} />} />
               <Route path="about/:page" element={<Mirror />} />
               <Route path="data" element={<AccessData />} />                {/* 18 Oct: two tiles, Visualize Data and Export Data */}
               <Route path="data/visualize" element={<VisualizeData />} />   {/* → the default map in the viewer */}

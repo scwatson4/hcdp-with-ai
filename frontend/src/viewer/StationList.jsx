@@ -5,6 +5,7 @@
 // Choosing a row selects the station (the same push as a marker click) and
 // pans the map to it; the details are the time-series panel's header.
 
+import ComputedTag from './ComputedTag'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Loader2, Search, X } from 'lucide-react'
 import { Button } from '../components/ui/button'
@@ -242,7 +243,8 @@ export default function StationList({ v, values, meta, status, selectedSkn = nul
         {status === 'loading' || (status === 'ready' && !meta) ? <span className="inline-flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> loading stations…</span>
           : status === 'notfound' ? 'No station values for this date.'
             : status === 'error' ? 'The station values did not load.'
-              : `${rows.length.toLocaleString('en-US')} of ${all.length.toLocaleString('en-US')} stations${rows.length > MAX_ROWS ? ` — the first ${MAX_ROWS} are listed; narrow the filters` : ''}`}
+              : <>{`${rows.length.toLocaleString('en-US')} of ${all.length.toLocaleString('en-US')} stations${rows.length > MAX_ROWS ? ` — the first ${MAX_ROWS} are listed; narrow the filters` : ''}`}{' '}
+                <ComputedTag testid="station-count-computed" className="font-sans" how="Counted in this browser from HCDP's station values for this date, after the filters above. HCDP does not publish this count." /></>}
       </p>
       {all.length > 0 && (
         <div className="-mx-1 overflow-x-auto">

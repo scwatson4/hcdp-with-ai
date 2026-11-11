@@ -17,6 +17,7 @@ Endpoints
   GET  /api/admin/feedback/evals.json      the 👎 / wrong-page rows that named a page, as usecases.json-shaped eval cases (F5)
   GET  /api/raster            GeoTIFF proxy to the HCDP API (token stays here; disk cache; ETag + Range)
   GET  /api/dates             available date range for a dataset (proxy, memory cache)
+  GET  /api/freshness         how old the newest statewide Hawaiʻi Mesonet reading is (10 min cache; OS6, 11 Nov 2026)
   GET  /api/map.png|webp      a map rendered with a viewer ramp (landing backdrops)
   GET  /api/backdrops         the landing page's backdrop maps
   GET  /api/climate-stations  HCDP's hawaii_climate_primary stations (24 h cache, memory + disk)
@@ -447,6 +448,47 @@ async def api_dates(request: Request, dataset: str, period: str, extent: str = "
     data = r.json()
     cache[key] = (time.time(), data)
     return data
+
+
+# OS6 / D2 A, the website's part (11 Nov 2026): how old the newest Hawaiʻi Mesonet reading is, statewide. One small HCDP
+# request (newest reading of the last 7 days, limit 1) at most every 10 minutes; a failure answers null and is not cached
+# for long. The site shows a line under an answer that opens the Mesonet's live data once the newest reading is 2 hours old.
+FRESHNESS_TTL = 600
+FRESHNESS_STALE_MIN = 120
+
+
+async def mesonet_newest() -> dict | None:
+    start = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    async with httpx.AsyncClient(timeout=5) as client:
+        r = await client.get(f"{HCDP_API_BASE}/mesonet/db/measurements", params={"location": "hawaii", "start_date": start, "row_mode": "json", "limit": 1}, headers=_hcdp_headers())
+    if r.status_code != 200:
+        return None
+    rows = r.json()
+    ts = rows[0].get("timestamp") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+    try:
+        t = dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        t = None
+    if t is None:   # nothing in seven days: silent for at least that long
+        return {"newest": None, "age_minutes": None, "stale": True}
+    age = max(0, int((dt.datetime.now(dt.timezone.utc) - t).total_seconds() // 60))
+    return {"newest": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "age_minutes": age, "stale": age >= FRESHNESS_STALE_MIN}
+
+
+@app.get("/api/freshness")
+async def api_freshness(request: Request):
+    """{"mesonet": {newest, age_minutes, stale} | null}: how recent the statewide Mesonet feed is (cached 10 minutes)."""
+    hit = getattr(request.app.state, "freshness_cache", None)
+    now = time.time()
+    if hit and now - hit[0] < (FRESHNESS_TTL if hit[1] is not None else 60):
+        body = hit[1]
+    else:
+        try:
+            body = await mesonet_newest()
+        except Exception:  # noqa: BLE001 - a slow or failing HCDP answers null; the site then says nothing
+            body = None
+        request.app.state.freshness_cache = (now, body)
+    return JSONResponse({"mesonet": body}, headers={"Cache-Control": "public, max-age=120"})
 
 
 # The landing hero paints its ocean in these colours (light, dark); MapBackdrop.jsx asks for the same fills.

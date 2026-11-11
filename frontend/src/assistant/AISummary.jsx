@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, ChevronUp, ExternalLink } from 'lucide-react
 import { prefersReducedMotion, useAssistantOptional } from './AssistantProvider'
 import { cn } from '../lib/utils'
 import { OverviewFeedback } from '../feedback/Thumbs'
+import { useFreshnessLine } from './freshness'
 
 // 13 Oct: the AI overview at the top of the page the navigator just opened. A quiet block, no card: a 3 px vertical
 // spectrum rule on the left; a header row in the "AI Overview" manner — a four-point star filled with the logo's
@@ -258,6 +259,7 @@ export function SummaryBlock({ summary, open = true, onToggle, send, choose, rep
   const Chevron = open ? ChevronDown : ChevronRight
   const cited = citedSources(sources, cites, moreCites)
   const ready = shown === 'ready'
+  const freshness = useFreshnessLine(summary.path, !summary.page)   // OS6: an answer that opened the Mesonet's live data
   return (
     <section ref={ref} aria-label="AI Overview" data-testid="ai-summary" data-status={shown} data-open={open ? 'true' : 'false'} data-kind={summary.page ? 'page' : 'answer'} data-variant={variant}
       className={cn('hcdp-ai-summary relative pl-4', className)} style={{ scrollMarginTop: 'calc(var(--hcdp-sticky-h, 7rem) + 1rem)' }}>
@@ -328,6 +330,7 @@ export function SummaryBlock({ summary, open = true, onToggle, send, choose, rep
               )}
             </>
           )}
+          {freshness && <p className="mt-2 text-[13px] leading-snug text-subtle" role="note" data-testid="ai-summary-freshness">{freshness}</p>}
           {/* UI7 A: row three is a small "Show more" with the thumbs (and "Wrong page?") beside it */}
           {(hasMore || !chat) && <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="ai-summary-footer">
             {hasMore && (

@@ -526,17 +526,37 @@ class Navigator:
         return "\n".join(lines)
 
     def system_prompt(self, context: dict | None = None) -> str:
+        """The whole prompt as one text (the fixed part, then the note on today and the visitor's page): for tests and
+        the health reply. respond() sends the two apart, the note as the last system message (OS24 A)."""
+        return self.fixed_prompt() + "\n\n" + self.context_note(context)
+
+    def context_note(self, context: dict | None = None) -> str:
+        """The part of the prompt that changes: the date, the newest maps and the visitor's page, sent last so that the
+        long fixed part stays the same from one request to the next and the model service can reuse it (OS24 A,
+        11 Nov 2026). The page is a checked address (a canonical viewer address, or a path cut to 300 characters)."""
         today = self.today()
         yesterday = today - dt.timedelta(days=1)
         last_month = (today.replace(day=1) - dt.timedelta(days=1)).strftime("%Y-%m")
         ctx = context or {}
-        where = ctx.get("path") or "/"
-        viewer = ctx.get("viewer")
-        viewing = f" They are looking at the viewer: {json.dumps(viewer)}." if viewer else ""
+        raw = ctx.get("path") if isinstance(ctx.get("path"), str) else "/"
+        where = re.sub(r"[\x00-\x1f]", "", raw or "/")[:300] or "/"
+        viewer = parse_viewer_path(where) if where.startswith("/viewer/") else None
+        viewing = f" They are looking at the viewer: {viewer['canonical']}." if viewer else ""
+        if viewer:
+            where = viewer["canonical"].partition("?")[0]
+        return (f"NOW: Today is {today.isoformat()}. Daily maps exist through {yesterday.isoformat()}; monthly maps through {last_month}.\n"
+                f"The visitor is on page {where}.{viewing}")
+
+    def fixed_prompt(self) -> str:
+        key = (id(self.catalog), len(self.catalog), id(self.stations), len(self.stations))
+        if getattr(self, "_fixed_key", None) != key:
+            self._fixed, self._fixed_key = self._build_fixed_prompt(), key
+        return self._fixed
+
+    def _build_fixed_prompt(self) -> str:
         datasets = ", ".join(f"{k} ({', '.join(v['periods'])})" for k, v in DATASETS.items())
         return f"""You are the navigator of the Hawaiʻi Climate Data Portal (HCDP) website. A visitor tells you what they are looking for; you take them there. You do not analyse data yourself.
-Today is {today.isoformat()}. Daily maps exist through {yesterday.isoformat()}; monthly maps through {last_month}.
-The visitor is on page {where}.{viewing}
+The last system message (NOW) gives today's date, how far the newest maps go and the page the visitor is on.
 
 SCOPE (a hard rule)
 - You help only with the Hawaiʻi Climate Data Portal: its maps, stations, reports, downloads, tools and pages, and the climate of Hawaiʻi and the Pacific as HCDP covers it. Anything else — recipes, politics, coding help unrelated to HCDP's API, other websites, homework, trivia, general chit-chat beyond a greeting — gets intent "off_topic" with no actions and no alternatives (the site answers it with its own fixed sentence). A greeting alone is intent info with a one-line welcome.
@@ -593,9 +613,10 @@ Respond with ONLY a JSON object:
         message = (message or "").strip()[:500]
         valid = [{"role": h["role"], "content": h["content"][:1000]} for h in (history or [])
                  if isinstance(h, dict) and h.get("role") in ("user", "assistant") and isinstance(h.get("content"), str)]
-        msgs = valid[-8:] + [{"role": "user", "content": message}]
+        # The fixed prompt first, then the conversation, then the note on today and the page, then the ask (OS24 A).
+        msgs = valid[-8:] + [{"role": "system", "content": self.context_note(context)}, {"role": "user", "content": message}]
         try:
-            raw = self.llm.complete_json(self.system_prompt(context), msgs)
+            raw = self.llm.complete_json(self.fixed_prompt(), msgs)
         except Exception as e:  # noqa: BLE001 - any model failure falls back to search
             out = self.fallback(message)
             out["error"] = type(e).__name__

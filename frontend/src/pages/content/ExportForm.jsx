@@ -20,6 +20,7 @@ import { useDateRange } from '../../viewer/map/dateRanges'
 import { useJson } from '../../viewer/map/stationData'
 import { clampDate, shiftDate, shiftMonths, shortDate } from '../../viewer/map/viewerModel'
 import ExternalLink from './ExternalLink'
+import { track } from '../../lib/journey'
 
 export const EXPORT_OPTIONS_URL = '/api/export/options'
 const EXTENT_LABELS = { statewide: 'Statewide', hawaii: 'Hawaiʻi', maui: 'Maui', oahu: 'Honolulu (Oʻahu)', kauai: 'Kauaʻi' }
@@ -172,6 +173,7 @@ export default function ExportForm({ originalHref, className = '', prefill = nul
       if (how === 'email') {
         const answer = await resp.json().catch(() => ({}))
         setStatus({ kind: 'done', how, message: answer.message || `HCDP will email a download link to ${body.email}.` })
+        track('download', { what: `e-mailed package, ${dataset} ${periodOk}` })   // OS41 (the address itself is never recorded)
         return
       }
       const blob = await resp.blob()

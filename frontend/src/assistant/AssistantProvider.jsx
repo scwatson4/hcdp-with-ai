@@ -7,6 +7,7 @@ import TravelProxy from './TravelProxy'
 import { shortTitle } from './localMatch'
 import { OVERLAY, liveState, overlayOf } from '../components/overlayHistory'
 import { resolveDoor } from '../site/visualize'
+import { track } from '../lib/journey'
 
 // The navigator's client-side brain. Conversation lives in memory only (this
 // tab, this visit); nothing is stored. The assistant has three states:
@@ -233,6 +234,7 @@ export function AssistantProvider({ children }) {
     const s = summaryRef.current
     if (!s || !wanted) return null
     const body = { ask: s.ask || '', reply: s.reply || '', destination: s.destination || s.path || '', overview_id: s.requestId || null, wanted }
+    track('wrong_page', { path: window.location.pathname })   // OS41: a dead end on the Journeys page (the report itself is feedback)
     try {
       const r = await fetch('/api/feedback/wrong-page', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const d = r && r.ok ? await r.json() : null
@@ -359,6 +361,10 @@ export function AssistantProvider({ children }) {
     // viewer the Ask AI popup is where the answer shows, so the docked bar's dropdown opens with it.
     const lkey = logKey()
     pushLog({ key: lkey, ask: q, pending: true })
+    // OS41: the question and, below, where Ask AI sent it (the Journeys page)
+    const askedFrom = location.pathname
+    const t0 = Date.now()
+    track('ask', { path: askedFrom, text: q, via: opts.via || 'typed' })
     const fromViewer = isViewerPage(location.pathname) && !opts.inPlace
     if (fromViewer) setMode('panel')
     // The gpt-6-luna narration, only while NARRATION is on: one short line in parallel with the answer (never delays it).
@@ -391,6 +397,7 @@ export function AssistantProvider({ children }) {
       const destination = data.destination && typeof data.destination === 'object' ? data.destination : null
       const id = nextId()
       const fallback = data.fallback === true   // V3-N18 C: keyword matches from the server, not an AI answer
+      track('answer', { path: askedFrom, to: nav ? nav.path : (opened ? opened.url : null), intent: data.off_topic ? 'off_topic' : data.intent, fallback, ms: Date.now() - t0 })
       setMessages((m) => [...m, { id, role: 'assistant', content: data.reply || '', intent: data.intent, actions, alternatives, options: data.options, ...(fallback ? { fallback } : {}) }])
       patchLog(lkey, { pending: false, mid: id, reply: data.reply || '', intent: data.intent, actions, alternatives, options: Array.isArray(data.options) ? data.options : undefined, ...(fallback ? { fallback } : {}),
         path: nav ? nav.path : null, overview: nav && !data.off_topic ? { status: 'pending' } : null })
@@ -416,6 +423,7 @@ export function AssistantProvider({ children }) {
     } catch (e) {
       endWait()
       const failed = 'I could not reach the navigator. Check the connection and try again.'
+      track('answer', { path: askedFrom, to: null, intent: 'info', ms: Date.now() - t0 })   // the navigator could not be reached
       const fid = nextId()
       setMessages((m) => [...m, { id: fid, role: 'assistant', content: failed }])
       patchLog(lkey, { pending: false, mid: fid, reply: failed, intent: 'info', actions: [], alternatives: [] })
@@ -437,6 +445,7 @@ export function AssistantProvider({ children }) {
     if (!path && !url) return false
     const q = (ask || '').trim()
     const reply = `You chose ${title}.`
+    track('pick', { path: location.pathname, to: path || url, text: q })   // OS41
     pendingStrip.current = null; setSummary(null); hideStrip()
     const userId = echoAsk && q ? nextId() : null
     const id = nextId()
@@ -499,7 +508,7 @@ export function AssistantProvider({ children }) {
     const ask = new URLSearchParams(location.search).get('ask')
     if (location.pathname !== '/' || !ask || askedRef.current) return
     askedRef.current = true
-    setTimeout(() => send(ask), 50)
+    setTimeout(() => send(ask, { via: 'link' }), 50)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.search])
 

@@ -11,6 +11,9 @@ import { KnownNames, KNOWN_NAMES_LIST, useKnownNames } from './useKnownNames'
 // spot. The reviewer's name is shown and changed here; earlier feedback follows the new name (POST /api/feedback/rename).
 // 15 Oct: "My feedback" leads with an "Entries (N)" count, the helper sentences are gone, and the name field offers the
 // names already saved (GET /api/feedback/names) as a datalist.
+// RG1 A (11 Nov 2026): "My feedback" is what this browser sent (its feedback key), whatever name it carries; the rename
+// relabels only this browser's items. "Others" shows the kind of feedback, the page and the status; the reviewers' names
+// and their words appear only while the admin key is open in this tab (from /admin/feedback).
 
 const STATUS_TONE = {
   new: 'border-border text-subtle',
@@ -37,6 +40,7 @@ function Item({ row, mine, onOpen }) {
         <span className="line-clamp-2 block text-foreground" data-testid="item-title">{row.title}</span>
         <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-subtle">
           <StatusChip status={row.status} />
+          {!mine && row.reviewer_name && <span className="font-medium text-foreground" data-testid="item-reviewer">{row.reviewer_name} ·</span>}
           <span>{FEATURE_LABEL[row.feature] || 'Other'}</span>
           {row.page_path && <span className="max-w-[12rem] truncate font-mono text-[12px]">· {row.page_path}</span>}
           <span>· {ago(row.created_at)}</span>
@@ -61,7 +65,7 @@ export function NameLine({ onRenamed }) {
     if (!to || to === from) { setEditing(!to); return }
     setState('saving')
     try {
-      if (from) await renameReviewer(from, to)
+      if (from) await renameReviewer(to)
       fb.setName(to)
       setEditing(false); setState('idle')
       onRenamed?.(to)
@@ -110,14 +114,14 @@ function useRows(load, deps) {
 
 export function MyFeedback() {
   const fb = useFeedback()
-  const { rows, error } = useRows(() => fetchMine(fb.name), [fb.name])
+  const { rows, error } = useRows(() => fetchMine(), [fb.name])
   return (
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3" data-testid="feedback-mine">
       <NameLine />
-      <p className="text-[12px] font-medium uppercase tracking-wide text-subtle" data-testid="mine-count">Entries ({fb.name && Array.isArray(rows) ? rows.length : 0})</p>
-      {fb.name && rows === null && <p className="text-[13px] text-subtle" role="status">Loading…</p>}
+      <p className="text-[12px] font-medium uppercase tracking-wide text-subtle" data-testid="mine-count">Entries ({Array.isArray(rows) ? rows.length : 0})</p>
+      {rows === null && <p className="text-[13px] text-subtle" role="status">Loading…</p>}
       {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
-      {fb.name && rows?.length === 0 && !error && <p className="text-[13px] text-subtle" data-testid="mine-empty">Nothing yet under this name. Select any text, use 👍 / 👎 on an AI answer, or the Give feedback tab.</p>}
+      {rows?.length === 0 && !error && <p className="text-[13px] text-subtle" data-testid="mine-empty">Nothing yet from this browser. Select any text, use 👍 / 👎 on an AI answer, or the Give feedback tab.</p>}
       {rows?.length > 0 && <ul className="space-y-2" aria-label="My feedback">{rows.map((r) => <Item key={r.id} row={r} mine onOpen={fb.goTo} />)}</ul>}
     </div>
   )
@@ -125,10 +129,11 @@ export function MyFeedback() {
 
 export function OthersFeedback() {
   const fb = useFeedback()
-  const { rows, error } = useRows(() => fetchOthers(fb.name), [fb.name])
+  const { rows: res, error } = useRows(() => fetchOthers(), [fb.name])
+  const rows = res === null ? null : (Array.isArray(res) ? res : res.rows)
   return (
-    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3" data-testid="feedback-others">
-      <p className="text-[12px] text-subtle">Feedback given by other team members</p>
+    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3" data-testid="feedback-others" data-admin={res?.admin ? 'true' : 'false'}>
+      <p className="text-[12px] text-subtle">Feedback given by other team members{res?.admin && <span data-testid="others-admin"> · admin view, with names and words</span>}</p>
       {rows === null && <p className="text-[13px] text-subtle" role="status">Loading…</p>}
       {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
       {rows?.length === 0 && !error && <p className="text-[13px] text-subtle" data-testid="others-empty">No one else has sent feedback yet.</p>}

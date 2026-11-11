@@ -658,14 +658,21 @@ the shell, `FeedbackLayer` at its end); `AISummary.jsx` and `AssistantPanel.jsx`
 - **The reviewer's name (F4 A).** Remembered per browser in `localStorage` (`hcdp-reviewer-name`, read and written in
   try/catch) — the review-period exception to "nothing persisted", said under the field; empty = anonymous. A label, not an
   identity.
+- **The per-browser key (RG1 A, 11 Nov 2026).** The browser makes a random 32-hex key once (`localStorage`
+  `hcdp-feedback-key`) and sends it as `X-Feedback-Key` on every feedback call; the server stores only its SHA-256
+  (`author_hash`). "My feedback" and the rename follow the key, never the typed name, and no name travels in an address.
+  Rows written before 11 Nov carry no key: only the admin sees them.
 - **The panel (F3 A).** The composer's header switches **New · My feedback · Others**. My feedback (`GET
-  /api/feedback/mine?name=`) lists the items sent under that name, newest first, with a status chip (New · Reviewed · Fixed ·
-  Won't fix; never the team's note) — a tap goes to the page and marks the quoted passage; Others (`GET
-  /api/feedback/others?name=`) lists everyone else's — the anonymous "Wrong page?" reports included — as titles and statuses,
-  never a name (the tab's line reads "Feedback given by other team members"). My feedback leads with an "Entries (N)" count
-  (0 until a name is set). The name is changed there; earlier items follow it (`POST /api/feedback/rename {from, to}` →
-  `{ok, changed}`), and both name fields (the panel's and the composer's) offer the names already saved as a datalist
-  (`GET /api/feedback/names` → `{names}`, newest first, case-insensitive duplicates folded; 15 Oct). The "Give feedback"
+  /api/feedback/mine`, the key in the header) lists the items this browser sent, newest first, with a status chip (New ·
+  Reviewed · Fixed · Won't fix; never the team's note) — a tap goes to the page and marks the quoted passage; Others (`GET
+  /api/feedback/others` → `{rows, admin}`) lists everyone else's — the anonymous "Wrong page?" reports included — as the kind
+  of feedback ("Thumbs down on an AI Overview", "Note on a passage (A page)", "Feedback on Visualize Data", "Wrong page",
+  "Wrong page, wanted <catalogue title>"), the page and the status: never a name and never typed words (notes, quotes, the
+  wrong-page text). With the admin key open in the tab (`sessionStorage` `hcdp-admin-key`, from /admin/feedback) the panel sends
+  `X-Admin-Key` and Others shows the words and the reviewers' names. My feedback leads with an "Entries (N)" count. The name is
+  changed there; this browser's earlier items follow it (`POST /api/feedback/rename {to}` with the key → `{ok, changed}`; 400
+  without a key), and both name fields offer saved names as a datalist (`GET /api/feedback/names` → `{names}`: the names this
+  browser used; every saved name with the admin key; 15 Oct, narrowed 11 Nov). The "Give feedback"
   control is a horizontal pill at the page's bottom-left corner (15 Oct; it was a vertical right-edge tab), hidden on the
   full-screen map shells, which the mini Ask AI box owns.
 - **The API.** `POST /api/feedback` body `{ kind: "thumbs" | "selection" | "tab", rating: "up" | "down" | null (a thumbs item
@@ -694,8 +701,33 @@ the shell, `FeedbackLayer` at its end); `AISummary.jsx` and `AssistantPanel.jsx`
   `expected_intent` navigate, `expected_ids` from the catalog, `expected_path_prefix` for a page here or `expected_url` for an HCDP
   url the catalog lacks, `notes`). `GET /api/admin/feedback/review?kind&feature&status` → `{count, counts, rows}` (400 for
   unknown values).
+- Both CSV writers (`/api/admin/feedback.csv`, `/api/admin/feedback/review.csv`) put an apostrophe before a cell that starts
+  with `=`, `+`, `-`, `@`, a tab or a carriage return, so a spreadsheet never runs it as a formula (RG1 A).
 - `e2e/feedback_smoke.mjs <url>` drives all of it against a running site (two items stored under the reviewer "Smoke test
   (automated)" — mark them won't fix).
+
+## Journeys: the site's own record of visits (OS41, approved 11 Nov 2026)
+- **What is recorded.** `frontend/src/lib/journey.js` queues this visit's events and posts them to `POST /api/events`
+  `{visit, events: [{type, path, ago, …}]}` (at most 40 a batch; every 4 s, and with `sendBeacon` when the tab is hidden or
+  closed). Types: `page` (path, phone or wide), `ask` (the question, the page, via typed · voice · example · followup · link),
+  `answer` (where Ask AI sent it or none, intent, keyword fallback, ms), `pick` (a typeahead row or tile), `download` (the
+  file name or the package kind), `outbound` (host and path), `wrong_page`, `notfound`. The admin pages are never recorded.
+- **Privacy.** First party only, no third-party script. No IP address, user agent, cookie or fingerprint is stored; the
+  rate limiter (`EVENTS_PER_MINUTE` 40 / `EVENTS_PER_HOUR` 600) counts connections in memory only. A visit is a random
+  32-hex id per tab (`sessionStorage` `hcdp-visit`, renewed after 30 minutes idle), tied to no person and to no other visit.
+  Questions lose e-mail and IP addresses and token-like strings; outside addresses keep host and path only. Nothing is sent
+  under Global Privacy Control or Do Not Track. Rows older than `JOURNEYS_RETENTION_DAYS` (default 90, 1 to 365) are deleted
+  at start-up and at most hourly after. `JOURNEYS_RECORDING=0` turns recording off: `GET /api/events/config` →
+  `{recording: false}`, the browser sends nothing, the endpoint stores nothing, the notice is hidden.
+- **The notice.** One line in the footer's copyright bar while recording is on: "Visits and Ask AI questions are recorded,
+  with no name or IP address, and deleted after 90 days."
+- **The admin page** `/admin/journeys` (the admin key as for /admin/feedback; linked from that page): the period (24 hours,
+  7, 30, 90 days), "Only visits with a dead end", the totals, the top questions and destinations, and one card per visit
+  (when, how long, phone or wide, pages, questions, downloads, dead ends) that opens into its timeline. Dead ends: page not
+  found; "Wrong page?"; keyword matches only; an answer with no page and nothing after it; a question with no answer. `GET
+  /api/admin/journeys?days&dead` → `{days, totals, top_questions, top_destinations, visits, recording, retention_days}`; `GET
+  /api/admin/journeys.csv?days` one row per event, formulas escaped. Storage: `EVENTS_DB` (default next to `FEEDBACK_DB`:
+  `/app/state/events.sqlite`), table `events (id, visit, at, type, path, data)`.
 
 ## The scope rule (13 Oct)
 The assistant helps with the Hawaiʻi Climate Data Portal only: its maps, stations, reports, downloads, tools and pages, and

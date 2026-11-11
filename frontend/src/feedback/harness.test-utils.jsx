@@ -21,12 +21,12 @@ export const json = (body, status = 200) => ({ ok: status < 300, status, json: (
 export const state = { calls: [], replies: [], mine: [], others: [], feedback: null }
 export function fetchMock(url, init) {
   const body = init?.body ? JSON.parse(init.body) : null
-  state.calls.push({ url, method: init?.method || 'GET', body })
+  state.calls.push({ url, method: init?.method || 'GET', body, headers: init?.headers || {} })
   if (url === '/api/navigate') return Promise.resolve(json(state.replies.shift() || navigateReply('/mesonet')))
   if (url === '/api/summary') return Promise.resolve(json(summary()))
   if (url === '/api/feedback') return Promise.resolve(state.feedback ? state.feedback(body) : json({ id: 'e'.repeat(32) }))
   if (url.startsWith('/api/feedback/mine')) return Promise.resolve(json({ rows: state.mine }))
-  if (url.startsWith('/api/feedback/others')) return Promise.resolve(json({ rows: state.others }))
+  if (url.startsWith('/api/feedback/others')) return Promise.resolve(json({ rows: state.others, admin: state.othersAdmin === true }))
   if (url === '/api/feedback/rename') return Promise.resolve(json({ ok: true, changed: 2 }))
   if (url === '/api/feedback/wrong-page') return Promise.resolve(json({ id: 'a'.repeat(32) }))
   return Promise.resolve(json({}))
@@ -74,7 +74,8 @@ export const radio = (root, id) => [...root.querySelectorAll('[data-testid="comp
 
 export function setup({ phone = false } = {}) {
   vi.useFakeTimers()
-  state.calls = []; state.replies = []; state.mine = []; state.others = []; state.feedback = null
+  state.calls = []; state.replies = []; state.mine = []; state.others = []; state.othersAdmin = false; state.feedback = null
+  try { window.sessionStorage.clear() } catch { /* none */ }
   vi.stubGlobal('fetch', vi.fn(fetchMock))
   vi.spyOn(window, 'open').mockImplementation(() => ({ opener: 'x' }))
   window.matchMedia = (q) => ({ matches: phone && q === '(max-width: 639px)', addEventListener() {}, removeEventListener() {} })

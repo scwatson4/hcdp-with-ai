@@ -1131,3 +1131,13 @@ html.hcdp-scroll-lock, html.hcdp-scroll-lock body { overflow: hidden; overscroll
 @media (max-width: 639px) {
   .hcdp-ghost-wrap { white-space: normal; text-overflow: clip; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; line-height: 1.35; }
 }
+
+/* QB-Q7 B (11 Nov 2026): the mic in the Ask AI box. While it listens a soft red ring pulses around it; with reduced
+   motion the ring stays still. */
+.hcdp-mic-live { box-shadow: 0 0 0 2px hsl(var(--destructive) / 0.55); }
+.hcdp-mic-live::after {
+  content: ''; position: absolute; inset: -3px; border-radius: 9999px; border: 2px solid hsl(var(--destructive) / 0.45);
+  animation: hcdp-mic-pulse 1.2s ease-out infinite; pointer-events: none;
+}
+@keyframes hcdp-mic-pulse { from { transform: scale(1); opacity: 0.9; } to { transform: scale(1.45); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .hcdp-mic-live::after { animation: none; opacity: 0.6; } }

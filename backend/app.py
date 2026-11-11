@@ -8,10 +8,13 @@ Endpoints
   POST /api/feedback/wrong-page            "Wrong page?" — what the visitor wanted instead (P4 A; SQLite, no visitor data, rate-limited) → {id}
   POST /api/feedback/wrong-page/{id}/chose the page they went to next (attached once, within the client's ten minutes)
   POST /api/feedback                       a reviewer's feedback item (F1–F5, 13 Oct): thumbs on an answer/overview, a note on a selection, the tab, a 👎 with the wanted page → {id}
-  GET  /api/feedback/mine?name=            the reviewer's own items (by the name their browser remembers)
-  GET  /api/feedback/others?name=          everyone else's items as titles + status only (no names)
-  GET  /api/feedback/names                 the reviewer names already saved (the name picker)
-  POST /api/feedback/rename {from, to}     the reviewer's earlier items follow a new name
+  GET  /api/feedback/mine                  the items this browser wrote (X-Feedback-Key, the per-browser key; RG1 A)
+  GET  /api/feedback/others                everyone else's items: kind, page and status (no names, no typed text; both with X-Admin-Key)
+  GET  /api/feedback/names                 the names this browser has used (all names with X-Admin-Key): the name picker
+  POST /api/feedback/rename {to}           this browser's earlier items follow a new name (X-Feedback-Key)
+  POST /api/events                         the visit's own navigation events (OS41; first party, no IP stored, JOURNEYS_RECORDING=0 turns it off)
+  GET  /api/events/config                  whether recording is on, and for how many days rows are kept
+  GET  /api/admin/journeys(.csv)           each visit as a timeline (?days&dead=1), with totals, top questions and destinations; behind ADMIN_KEY
   GET  /api/admin/feedback(.csv)           the wrong-page reports, newest first, behind ADMIN_KEY (X-Admin-Key; 404 when unset, 401 when wrong)
   GET  /api/admin/feedback/review(.csv)    the review list over both tables (?kind&feature&status), with counts; PATCH /api/admin/feedback/{id} {status, admin_note}; DELETE /api/admin/feedback/{id} removes a row
   GET  /api/admin/feedback/evals.json      the 👎 / wrong-page rows that named a page, as usecases.json-shaped eval cases (F5)
@@ -66,6 +69,7 @@ load_dotenv(ROOT.parent / ".env")  # local development; containers get the env f
 from export import (ANONYMOUS_EMAIL, EMAIL_MAX_FILES, INSTANT_MAX_FILES, ExportError, options as export_options, payload as export_payload,  # noqa: E402
                     valid_email as export_valid_email, validate as export_validate, zip_filename)
 import feedback as fb  # noqa: E402
+import journeys as jr  # noqa: E402
 from feedback import ID_RE as FEEDBACK_ID_RE, FeedbackStore  # noqa: E402
 from llm import NavigatorLLM  # noqa: E402
 from navigator import (DATASETS, EXTENTS, HAWAII_BOX, STATEWIDE_ONLY, STATION_DATASETS, Navigator, canonical_viewer_path,  # noqa: E402
@@ -139,6 +143,16 @@ try:
 except Exception as _e:  # noqa: BLE001 - an unwritable path: the endpoints answer 503 instead of taking the site down
     app.state.feedback = None
     app.state.feedback_error = type(_e).__name__
+# OS41 (11 Nov 2026): the visit timelines for the admin "Journeys" page. JOURNEYS_RECORDING=0 turns recording off;
+# rows older than JOURNEYS_RETENTION_DAYS (default 90) are deleted. The limiter counts connections in memory only.
+app.state.journeys_recording = jr.recording_from_env(os.environ.get("JOURNEYS_RECORDING"))
+app.state.journeys_retention = jr.retention_from_env(os.environ.get("JOURNEYS_RETENTION_DAYS"))
+app.state.events_limiter = RateLimiter(per_minute=int(os.environ.get("EVENTS_PER_MINUTE", "40")), per_hour=int(os.environ.get("EVENTS_PER_HOUR", "600")), global_per_day=int(os.environ.get("EVENTS_GLOBAL_PER_DAY", "200000")))
+try:
+    app.state.journeys = jr.JourneyStore(os.environ.get("EVENTS_DB", str(Path(FEEDBACK_DB).parent / "events.sqlite")), app.state.journeys_retention)
+except Exception as _e:  # noqa: BLE001 - an unwritable path: recording is off rather than the site down
+    app.state.journeys = None
+    app.state.journeys_error = type(_e).__name__
 # Slack notices for the website's own feedback (11 Nov 2026): the tool's channel, from SLACK_WEBHOOK_URL (unset = log only).
 app.state.slack = slack_notify.Notifier()
 app.state.climate_stations = None      # (fetched_at, [station, …]) — HCDP's climate station list
@@ -1293,9 +1307,20 @@ class FeedbackBody(BaseModel):
 
 
 class FeedbackRenameBody(BaseModel):
-    old: str = Field(min_length=1, max_length=60, alias="from")
     new: str = Field(min_length=1, max_length=60, alias="to")
-    model_config = {"populate_by_name": True}
+    model_config = {"populate_by_name": True, "extra": "ignore"}
+
+
+def _author(request: Request) -> str | None:
+    """RG1 A: the hash of this browser's feedback key (X-Feedback-Key), or None."""
+    return fb.author_hash(request.headers.get("x-feedback-key", ""))
+
+
+def _is_admin(request: Request) -> bool:
+    """Whether the request carries the right admin key (never an error: the reviewer views just show less without it)."""
+    key = getattr(request.app.state, "admin_key", "") or ""
+    given = request.headers.get("x-admin-key", "")
+    return bool(key and given and hmac.compare_digest(given.encode("utf-8"), key.encode("utf-8")))
 
 
 class FeedbackPatchBody(BaseModel):
@@ -1346,44 +1371,111 @@ async def api_feedback(body: FeedbackBody, request: Request):
             "quote": (body.quote or "").strip() or None, "ask": (body.ask or "").strip() or None, "reply": (body.reply or "").strip() or None,
             "overview_id": (body.overview_id or "").strip() or None, "wanted": wanted, "text": text or None, "reviewer_name": body.reviewer_name.strip() or None}
     store = _feedback_store(request)
-    fid = await run_in_threadpool(store.add, item)
+    fid = await run_in_threadpool(store.add, {**item, "author_hash": _author(request)})
     _slack(request, lambda: slack_notify.feedback_message(item))
     return JSONResponse({"id": fid}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/feedback/mine")
-async def api_feedback_mine(request: Request, name: str = Query(default="", max_length=60)):
-    """The reviewer's own items, by the name their browser remembers (a review-period convenience, not an identity)."""
+async def api_feedback_mine(request: Request):
+    """The items this browser wrote, by its feedback key (X-Feedback-Key; RG1 A). A typed name opens nothing."""
     store = _feedback_store(request)
-    rows = await run_in_threadpool(store.mine, name) if name.strip() else []
-    return JSONResponse({"rows": rows}, headers={"Cache-Control": "no-store"})
+    author = _author(request)
+    rows = await run_in_threadpool(store.mine, author) if author else []
+    return JSONResponse({"rows": rows}, headers={"Cache-Control": "no-store, private"})
 
 
 @app.get("/api/feedback/others")
-async def api_feedback_others(request: Request, name: str = Query(default="", max_length=60)):
-    """Everyone else's items as titles and statuses only — never a name."""
+async def api_feedback_others(request: Request):
+    """Everyone else's items: the kind of feedback, the page and the status. Names and typed text only with the admin key."""
     store = _feedback_store(request)
-    rows = await run_in_threadpool(store.others, name)
-    return JSONResponse({"rows": rows}, headers={"Cache-Control": "no-store"})
+    admin = _is_admin(request)
+    rows = await run_in_threadpool(lambda: store.others(_author(request), admin))
+    return JSONResponse({"rows": rows, "admin": admin}, headers={"Cache-Control": "no-store, private"})
 
 
 @app.get("/api/feedback/names")
 async def api_feedback_names(request: Request):
-    """The reviewer names already saved with feedback, newest first — the panel's name picker (15 Oct)."""
+    """The panel's name picker (15 Oct): the names this browser has used; every saved name with the admin key."""
     store = _feedback_store(request)
-    names = await run_in_threadpool(store.names)
-    return JSONResponse({"names": names}, headers={"Cache-Control": "no-store"})
+    admin = _is_admin(request)
+    names = await run_in_threadpool(lambda: store.names(_author(request), everyone=admin))
+    return JSONResponse({"names": names}, headers={"Cache-Control": "no-store, private"})
 
 
 @app.post("/api/feedback/rename")
 async def api_feedback_rename(body: FeedbackRenameBody, request: Request):
-    """The reviewer changed their name in the panel: their earlier items follow it."""
+    """The reviewer changed their name in the panel: the items this browser wrote follow it (X-Feedback-Key)."""
     limited = _feedback_limited(request)
     if limited:
         return limited
+    author = _author(request)
+    if not author:
+        raise HTTPException(400, "this browser has no feedback key")
     store = _feedback_store(request)
-    n = await run_in_threadpool(store.rename, body.old, body.new)
+    n = await run_in_threadpool(store.rename, author, body.new)
     return JSONResponse({"ok": True, "changed": n}, headers={"Cache-Control": "no-store"})
+
+
+# ----- navigation tracking (OS41, 11 Nov 2026; CONTRACT.md "Journeys") ---------------------------
+class EventsBody(BaseModel):
+    visit: str = Field(min_length=32, max_length=32)
+    events: list[dict] = Field(default_factory=list, max_length=jr.BATCH_MAX)
+
+
+@app.get("/api/events/config")
+async def api_events_config(request: Request):
+    """Whether this site records visits, and how long it keeps them (the browser sends nothing when it does not)."""
+    on = bool(request.app.state.journeys_recording and getattr(request.app.state, "journeys", None) is not None)
+    return JSONResponse({"recording": on, "retention_days": request.app.state.journeys_retention}, headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/events")
+async def api_events(body: EventsBody, request: Request):
+    """One batch of a visit's events (sendBeacon on hide, else every few seconds). Stores the cleaned events under the
+    visit's random id and nothing about the connection. With recording off, stores nothing."""
+    store = getattr(request.app.state, "journeys", None)
+    if not request.app.state.journeys_recording or store is None:
+        return JSONResponse({"ok": True, "stored": 0, "recording": False}, headers={"Cache-Control": "no-store"})
+    if request.app.state.events_limiter.check(request.client.host if request.client else "?"):
+        return JSONResponse({"detail": "too many events"}, status_code=429)
+    if not jr.VISIT_RE.match(body.visit):
+        raise HTTPException(400, "visit must be 32 hex characters")
+    events = []
+    for e in body.events:
+        c = jr.clean_event(e)
+        if c is not None:
+            c["ago"] = e.get("ago", 0) if isinstance(e, dict) else 0
+            events.append(c)
+    n = await run_in_threadpool(store.add, body.visit, events) if events else 0
+    return JSONResponse({"ok": True, "stored": n}, headers={"Cache-Control": "no-store"})
+
+
+def _journeys_store(request: Request) -> "jr.JourneyStore":
+    store = getattr(request.app.state, "journeys", None)
+    if store is None:
+        raise HTTPException(503, "the journeys store is unavailable")
+    return store
+
+
+@app.get("/api/admin/journeys")
+async def api_admin_journeys(request: Request, days: int = Query(default=7, ge=1, le=365), dead: int = Query(default=0, ge=0, le=1)):
+    """The admin "Journeys" page: each visit of the last `days` days as a timeline, newest first, with totals, the top
+    questions and the top destinations; `dead=1` keeps the visits with a dead end."""
+    _admin_check(request)
+    store = _journeys_store(request)
+    data = await run_in_threadpool(lambda: store.journeys(days, bool(dead)))
+    data.update(recording=bool(request.app.state.journeys_recording), retention_days=store.retention_days)
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/admin/journeys.csv")
+async def api_admin_journeys_csv(request: Request, days: int = Query(default=7, ge=1, le=365)):
+    """Every event of the period as CSV, one row each (spreadsheet formulas escaped)."""
+    _admin_check(request)
+    store = _journeys_store(request)
+    text = await run_in_threadpool(store.csv, days)
+    return PlainTextResponse(text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="hcdp-journeys.csv"', "Cache-Control": "no-store"})
 
 
 def _review_filters(kind: str, feature: str, status: str) -> tuple[str | None, str | None, str | None]:

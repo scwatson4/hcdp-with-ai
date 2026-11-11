@@ -13,6 +13,7 @@ import { useScrollLock, useStripOverlayOnLoad } from './components/overlayHistor
 import { cn } from './lib/utils'
 import { FeedbackProvider } from './feedback/FeedbackProvider'
 import FeedbackLayer from './feedback/FeedbackLayer'
+import JourneyRecorder from './components/JourneyRecorder'
 
 // The shell every page shares: the sticky block (the header — whose logo row carries "Share this
 // view" and "Original HCDP version" — and, on inner pages, the docked ask bar, R1 D), the return
@@ -73,6 +74,7 @@ function Shell() {
       <AskSheet />
       <GooFilter />
       <FeedbackLayer />
+      <JourneyRecorder />
     </div>
     </FeedbackProvider>
   )

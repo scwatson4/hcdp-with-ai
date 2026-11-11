@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import app as appmod  # noqa: E402
-from feedback import CSV_HEADER, FeedbackStore  # noqa: E402
+from feedback import CSV_HEADER, FeedbackStore, author_hash  # noqa: E402
 from navigator import Navigator, load_catalog  # noqa: E402
 
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
@@ -33,6 +33,16 @@ UP = {"kind": "thumbs", "rating": "up", "feature": "answer", "page": {"path": "/
 DOWN = {"kind": "thumbs", "rating": "down", "feature": "overview", "page": {"path": "/mesonet", "title": "Hawaiʻi Mesonet"}, "ask": "station data", "reply": "Opening the Mesonet.",
         "overview_id": "b" * 32, "wanted": {"title": "Access Data", "url": "/data"}, "text": "I wanted the station CSVs, not the live dashboard.", "reviewer_name": "Ikaika"}
 SEL = {"kind": "selection", "feature": "page", "page": {"path": "/about", "title": "About"}, "quote": "The HCDP was founded in 2019", "text": "The year is wrong — 2020.", "reviewer_name": "Leilani"}
+# RG1 A: each reviewer's browser has its own feedback key (X-Feedback-Key); the UP/DOWN reviewer's and the SEL/TAB one's.
+KEY_I, KEY_L = "1" * 32, "2" * 32
+HI, HL = author_hash(KEY_I), author_hash(KEY_L)
+OWNER = {"UP": KEY_I, "DOWN": KEY_I, "SEL": KEY_L, "TAB": KEY_L}
+
+
+def fk(key):
+    return {"X-Feedback-Key": key}
+
+
 TAB = {"kind": "tab", "feature": "viewer", "page": {"path": "/viewer/rainfall/day/2026-09-07/kauai", "title": "Rainfall"}, "text": "The legend hides the compass on my phone.", "reviewer_name": "Leilani"}
 
 
@@ -141,7 +151,7 @@ def test_the_feedback_table_has_the_contract_columns_and_nothing_about_the_visit
     with sqlite3.connect(tmp_path / "f.sqlite") as c:
         cols = [r[1] for r in c.execute("PRAGMA table_info(feedback)").fetchall()]
     assert cols == ["id", "created_at", "kind", "rating", "feature", "page_path", "page_title", "quote", "ask", "reply", "overview_id", "wanted", "text",
-                    "reviewer_name", "status", "admin_note", "updated_at"]
+                    "reviewer_name", "status", "admin_note", "updated_at", "author_hash"]
     assert not any(k in c for c in cols for k in ("ip", "agent", "cookie", "host"))
 
 
@@ -163,21 +173,27 @@ def test_store_adds_lists_mine_and_others_renames_and_triages(tmp_path):
     item = lambda d: {"kind": d["kind"], "rating": d.get("rating"), "feature": d["feature"], "page_path": d["page"]["path"], "page_title": d["page"]["title"],  # noqa: E731
                       "quote": d.get("quote"), "ask": d.get("ask"), "reply": d.get("reply"), "overview_id": d.get("overview_id"), "wanted": d.get("wanted"),
                       "text": d.get("text"), "reviewer_name": d.get("reviewer_name")}
-    up, down, sel, tab = (s.add(item(d)) for d in (UP, DOWN, SEL, TAB))
+    up, down, sel, tab = (s.add({**item(d), "author_hash": h}) for d, h in ((UP, HI), (DOWN, HI), (SEL, HL), (TAB, HL)))
     wp = s.record("fire", "Taking you there.", "/viewer/ignition/day/2026-10-12/statewide", None, {"title": "Access Data", "url": "/data", "text": None})
     assert all(HEX32.match(x) for x in (up, down, sel, tab, wp)) and s.count_items() == 4 and s.count() == 1
-    mine = s.mine("ikaika")                                                                   # by name, case-insensitive, newest first
+    mine = s.mine(HI)                                                                         # by the browser's key, newest first
     assert [r["id"] for r in mine] == [down, up]
     assert mine[0]["wanted"] == {"title": "Access Data", "url": "/data"} and mine[0]["status"] == "new" and "admin_note" not in mine[0]
     assert mine[0]["title"] == "I wanted the station CSVs, not the live dashboard." and mine[1]["title"] == "Thumbs up on an AI answer"
-    assert s.mine("") == [] and s.mine("nobody") == []
-    others = s.others("Ikaika")                                                               # everyone else: titles + status, never a name
+    assert all("author_hash" not in r for r in mine)                                          # the hash never leaves the store
+    assert s.mine(None) == [] and s.mine(author_hash("3" * 32)) == []
+    others = s.others(HI)                                                                     # everyone else: kind, page, status; never a name or typed text
     assert {r["id"] for r in others} == {sel, tab, wp}
     assert all(set(r) == {"id", "created_at", "kind", "rating", "feature", "page_path", "title", "status"} for r in others)
-    assert next(r for r in others if r["id"] == wp)["title"] == "Wrong page — wanted Access Data"
-    assert "Leilani" not in str(others)
-    assert s.rename("leilani", "Leilani K.") == 2 and [r["id"] for r in s.mine("Leilani K.")] == [tab, sel] and s.mine("Leilani") == []
-    assert s.rename("", "x") == 0 and s.rename("x", " ") == 0
+    assert next(r for r in others if r["id"] == wp)["title"] == "Wrong page, wanted Access Data"   # a catalogue title, not typed
+    assert next(r for r in others if r["id"] == sel)["title"] == "Note on a passage (A page)"
+    assert next(r for r in others if r["id"] == tab)["title"] == "Feedback on Visualize Data"
+    assert "Leilani" not in str(others) and "year is wrong" not in str(others) and "founded" not in str(others) and "legend" not in str(others)
+    admin = s.others(HI, admin=True)                                                          # with the admin key: the words and the names
+    assert next(r for r in admin if r["id"] == sel)["title"] == "The year is wrong — 2020." and next(r for r in admin if r["id"] == sel)["reviewer_name"] == "Leilani"
+    assert s.rename(HL, "Leilani K.") == 2 and [r["id"] for r in s.mine(HL)] == [tab, sel] and s.mine(HL)[0]["reviewer_name"] == "Leilani K."
+    assert s.rename(None, "x") == 0 and s.rename(HL, " ") == 0
+    assert [r["reviewer_name"] for r in s.mine(HI)] == ["Ikaika", "Ikaika"]                   # another browser's rows keep their name
     # the team's triage, on either table
     r = s.set_status(sel, "fixed", "Corrected the year on the About page.")
     assert r["status"] == "fixed" and r["admin_note"] == "Corrected the year on the About page." and r["updated_at"]
@@ -244,9 +260,9 @@ def test_post_feedback_stores_an_item_and_validates(tmp_path):
     row = appmod.app.state.feedback.find(r.json()["id"])
     assert row["kind"] == "thumbs" and row["rating"] == "up" and row["feature"] == "answer" and row["page_path"] == "/data" and row["page_title"] == "Access Data"
     assert row["ask"] == UP["ask"] and row["reply"] == UP["reply"] and row["reviewer_name"] == "Ikaika" and row["status"] == "new" and row["text"] is None
-    for body in (DOWN, SEL, TAB):
-        assert c.post("/api/feedback", json=body).status_code == 200
-    d = appmod.app.state.feedback.mine("Ikaika")[0]
+    for body, key in ((DOWN, KEY_I), (SEL, KEY_L), (TAB, KEY_L)):
+        assert c.post("/api/feedback", json=body, headers=fk(key)).status_code == 200
+    d = appmod.app.state.feedback.mine(HI)[0]
     assert d["wanted"] == {"title": "Access Data", "url": "/data"} and d["overview_id"] == "b" * 32
     assert c.post("/api/feedback", json={**TAB, "reviewer_name": ""}).status_code == 200            # anonymous is fine
     assert appmod.app.state.feedback.count_items() == 5
@@ -266,22 +282,36 @@ def test_post_feedback_stores_an_item_and_validates(tmp_path):
     assert c.post("/api/feedback", json={**DOWN, "wanted": {"text": "the wind map"}}).status_code == 200
 
 
+def post_all(c):
+    return {k: c.post("/api/feedback", json=v, headers=fk(OWNER[n])).json()["id"] for k, n, v in (("up", "UP", UP), ("down", "DOWN", DOWN), ("sel", "SEL", SEL), ("tab", "TAB", TAB))}
+
+
 def test_mine_others_and_rename_endpoints(tmp_path):
-    c = client(tmp_path)
-    ids = {k: c.post("/api/feedback", json=v).json()["id"] for k, v in (("up", UP), ("down", DOWN), ("sel", SEL), ("tab", TAB))}
-    r = c.get("/api/feedback/mine", params={"name": "ikaika"})
-    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    c = client(tmp_path, key="correct-horse")
+    ids = post_all(c)
+    r = c.get("/api/feedback/mine", headers=fk(KEY_I))
+    assert r.status_code == 200 and r.headers["cache-control"].startswith("no-store")
     rows = r.json()["rows"]
     assert [x["id"] for x in rows] == [ids["down"], ids["up"]] and all("admin_note" not in x for x in rows) and rows[0]["title"]
-    assert c.get("/api/feedback/mine").json() == {"rows": []} and c.get("/api/feedback/mine", params={"name": "  "}).json() == {"rows": []}
-    o = c.get("/api/feedback/others", params={"name": "Ikaika"}).json()["rows"]
-    assert {x["id"] for x in o} == {ids["sel"], ids["tab"]} and "Leilani" not in str(o) and all("reviewer_name" not in x and "text" not in x for x in o)
-    assert {x["id"] for x in c.get("/api/feedback/others").json()["rows"]} == set(ids.values())     # no name → everyone, still without names
-    r = c.post("/api/feedback/rename", json={"from": "Ikaika", "to": "Ikaika K."})
+    assert c.get("/api/feedback/mine").json() == {"rows": []} and c.get("/api/feedback/mine", headers=fk("not-a-key")).json() == {"rows": []}
+    # RG1 A: a typed name opens nothing any more (the old ?name= is ignored)
+    assert c.get("/api/feedback/mine", params={"name": "Ikaika"}).json() == {"rows": []}
+    o = c.get("/api/feedback/others", headers=fk(KEY_I)).json()
+    assert o["admin"] is False and {x["id"] for x in o["rows"]} == {ids["sel"], ids["tab"]}
+    assert "Leilani" not in str(o) and "year is wrong" not in str(o) and all("reviewer_name" not in x and "text" not in x and "quote" not in x for x in o["rows"])
+    assert {x["id"] for x in c.get("/api/feedback/others").json()["rows"]} == set(ids.values())     # no key → everyone, still without names
+    oa = c.get("/api/feedback/others", headers={**fk(KEY_I), "X-Admin-Key": "correct-horse"}).json()
+    assert oa["admin"] is True and "Leilani" in str(oa) and "The year is wrong" in str(oa)            # names and words with the admin key
+    assert c.get("/api/feedback/others", headers={"X-Admin-Key": "wrong"}).json()["admin"] is False
+    r = c.post("/api/feedback/rename", json={"from": "Ikaika", "to": "Ikaika K."}, headers=fk(KEY_I))
     assert r.status_code == 200 and r.json() == {"ok": True, "changed": 2}
-    assert [x["id"] for x in c.get("/api/feedback/mine", params={"name": "Ikaika K."}).json()["rows"]] == [ids["down"], ids["up"]]
-    assert c.post("/api/feedback/rename", json={"from": "", "to": "x"}).status_code == 422
-    assert c.post("/api/feedback/rename", json={"from": "a", "to": "x" * 61}).status_code == 422
+    assert [x["reviewer_name"] for x in c.get("/api/feedback/mine", headers=fk(KEY_I)).json()["rows"]] == ["Ikaika K.", "Ikaika K."]
+    # someone else typing the name renames nothing: another key changes only its own rows, and no key is refused
+    assert c.post("/api/feedback/rename", json={"from": "Leilani", "to": "Mallory"}, headers=fk("3" * 32)).json()["changed"] == 0
+    assert c.post("/api/feedback/rename", json={"to": "Mallory"}).status_code == 400
+    assert [x["reviewer_name"] for x in c.get("/api/feedback/mine", headers=fk(KEY_L)).json()["rows"]] == ["Leilani", "Leilani"]
+    assert c.post("/api/feedback/rename", json={"to": ""}, headers=fk(KEY_I)).status_code == 422
+    assert c.post("/api/feedback/rename", json={"to": "x" * 61}, headers=fk(KEY_I)).status_code == 422
 
 
 def test_feedback_limiter_and_unavailable_store(tmp_path):
@@ -291,12 +321,12 @@ def test_feedback_limiter_and_unavailable_store(tmp_path):
     assert c.post("/api/feedback", json=TAB).status_code == 200
     r = c.post("/api/feedback", json=SEL)
     assert r.status_code == 429 and "Wait a minute" in r.json()["detail"]
-    assert c.post("/api/feedback/rename", json={"from": "Ikaika", "to": "K"}).status_code == 429
+    assert c.post("/api/feedback/rename", json={"to": "K"}, headers=fk(KEY_I)).status_code == 429
     assert c.post("/api/feedback/wrong-page", json=REPORT).status_code == 200                         # the P4 A report keeps its own limiter
     assert appmod.app.state.feedback.count_items() == 2
     c2 = client(tmp_path, store=False)
     assert c2.post("/api/feedback", json=UP).status_code == 503
-    assert c2.get("/api/feedback/mine", params={"name": "Ikaika"}).status_code == 503
+    assert c2.get("/api/feedback/mine", headers=fk(KEY_I)).status_code == 503
     assert c2.get("/api/feedback/others").status_code == 503
 
 
@@ -309,7 +339,7 @@ def test_admin_review_list_patch_csv_and_eval_export_behind_the_key(tmp_path):
     assert c.patch(f"/api/admin/feedback/{fid}", json={"status": "fixed"}, headers={"X-Admin-Key": "anything"}).status_code == 404
     c = client(tmp_path, key="correct-horse", db="keyed.sqlite")
     K = {"X-Admin-Key": "correct-horse"}
-    ids = {k: c.post("/api/feedback", json=v).json()["id"] for k, v in (("up", UP), ("down", DOWN), ("sel", SEL), ("tab", TAB))}
+    ids = post_all(c)
     wp = c.post("/api/feedback/wrong-page", json=REPORT).json()["id"]
     for url in ("/api/admin/feedback/review", "/api/admin/feedback/review.csv", "/api/admin/feedback/evals.json"):
         assert c.get(url).status_code == 401 and c.get(url, headers={"X-Admin-Key": "wrong"}).status_code == 401
@@ -335,8 +365,8 @@ def test_admin_review_list_patch_csv_and_eval_export_behind_the_key(tmp_path):
     assert c.patch(f"/api/admin/feedback/{'0' * 32}", json={"status": "fixed"}, headers=K).status_code == 404
     assert c.patch("/api/admin/feedback/not-an-id", json={"status": "fixed"}, headers=K).status_code == 404
     assert {x["id"] for x in c.get("/api/admin/feedback/review", params={"status": "fixed"}, headers=K).json()["rows"]} == {ids["sel"]}
-    assert c.get("/api/feedback/mine", params={"name": "Leilani"}).json()["rows"][-1]["status"] == "fixed"       # the reviewer sees the status
-    assert "Corrected." not in c.get("/api/feedback/mine", params={"name": "Leilani"}).text                     # but not the team's note
+    assert c.get("/api/feedback/mine", headers=fk(KEY_L)).json()["rows"][-1]["status"] == "fixed"       # the reviewer sees the status
+    assert "Corrected." not in c.get("/api/feedback/mine", headers=fk(KEY_L)).text                     # but not the team's note
     # the CSV, with the same filters
     from feedback import REVIEW_CSV_HEADER
     r = c.get("/api/admin/feedback/review.csv", headers=K)
@@ -359,16 +389,36 @@ def test_admin_review_list_patch_csv_and_eval_export_behind_the_key(tmp_path):
 
 # ── 15 Oct: the name picker and the admin delete ──────────────────────────────
 def test_names_lists_saved_reviewer_names_newest_first_without_duplicates(tmp_path):
-    c = client(tmp_path)
+    c = client(tmp_path, key="correct-horse")
     assert c.get("/api/feedback/names").json() == {"names": []}
-    c.post("/api/feedback", json=SEL)                                   # Leilani
-    c.post("/api/feedback", json=UP)                                    # the UP reviewer
-    c.post("/api/feedback", json={**TAB, "reviewer_name": " leilani "})   # the same person, spelt differently: folded
-    c.post("/api/feedback", json={**TAB, "reviewer_name": ""})            # no name: not listed
-    r = c.get("/api/feedback/names")
-    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    c.post("/api/feedback", json=SEL, headers=fk(KEY_L))                                   # Leilani
+    c.post("/api/feedback", json=UP, headers=fk(KEY_I))                                    # the UP reviewer, another browser
+    c.post("/api/feedback", json={**TAB, "reviewer_name": " leilani "}, headers=fk(KEY_L))   # the same person, spelt differently: folded
+    c.post("/api/feedback", json={**TAB, "reviewer_name": ""}, headers=fk(KEY_L))            # no name: not listed
+    # RG1 A: everyone's names only with the admin key
+    r = c.get("/api/feedback/names", headers={"X-Admin-Key": "correct-horse"})
+    assert r.status_code == 200 and r.headers["cache-control"].startswith("no-store")
     names = r.json()["names"]
     assert len(names) == 2 and names[0].lower() == "leilani" and names[1] == UP["reviewer_name"]
+    # a browser sees the names it used itself; with no key, none
+    assert [n.lower() for n in c.get("/api/feedback/names", headers=fk(KEY_L)).json()["names"]] == ["leilani"]
+    assert c.get("/api/feedback/names", headers=fk(KEY_I)).json()["names"] == [UP["reviewer_name"]]
+    assert c.get("/api/feedback/names").json()["names"] == [] and c.get("/api/feedback/names", headers={"X-Admin-Key": "wrong"}).json()["names"] == []
+
+
+def test_both_csv_writers_escape_spreadsheet_formulas(tmp_path):
+    c = client(tmp_path, key="correct-horse", db="csv.sqlite")
+    K = {"X-Admin-Key": "correct-horse"}
+    evil = '=HYPERLINK("http://evil.example","click")'
+    c.post("/api/feedback", json={**TAB, "text": evil, "reviewer_name": "@SUM(1)"}, headers=fk(KEY_L))
+    c.post("/api/feedback/wrong-page", json={**REPORT, "ask": "+1+1", "wanted": {"text": "-2+3"}})
+    head, *rows = list(csv.reader(io.StringIO(c.get("/api/admin/feedback/review.csv", headers=K).text.lstrip("\ufeff"))))
+    cells = [x for r in rows for x in r]
+    assert "'" + evil in cells and "'@SUM(1)" in cells and "'+1+1" in cells and "'-2+3" in cells
+    assert not any(x[:1] in ("=", "+", "-", "@") for x in cells)
+    head, *rows = list(csv.reader(io.StringIO(c.get("/api/admin/feedback.csv", headers=K).text.lstrip("\ufeff"))))
+    cells = [x for r in rows for x in r]
+    assert "'+1+1" in cells and "'-2+3" in cells and not any(x[:1] in ("=", "+", "-", "@") for x in cells)
 
 
 def test_admin_delete_removes_a_row_from_either_table_behind_the_key(tmp_path):

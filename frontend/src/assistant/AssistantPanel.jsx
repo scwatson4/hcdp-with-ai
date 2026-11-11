@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowUp, ExternalLink, Link2, X } from 'lucide-react'
+import { ArrowUp, ExternalLink, Link2, Mic, X } from 'lucide-react'
 import { useAssistant } from './AssistantProvider'
 import { cn } from '../lib/utils'
 import { handoffUrl } from '../site/handoff'
@@ -41,6 +41,18 @@ export function examplesFor(now = new Date()) {
   ]
 }
 export const EXAMPLES = examplesFor()
+
+// QB-Q12 B (11 Nov 2026): whose examples. Each example is typed after a one-word tag naming who might ask it, drawn from
+// the personas of the use-case book (backend/data/usecases.json: citizen, researcher, journalist, climate scientist,
+// emergency responder, farmer or rancher, teacher, water utility, developer). The tag is not part of what Tab, a tap or
+// a swipe puts in the field. Same order as examplesFor().
+export const EXAMPLE_TAGS = ['Researcher', 'Scientist', 'Resident', 'Developer', 'Rancher', 'Journalist', 'Resident', 'Farmer', 'Teacher', 'Responder', 'Developer', 'Hydrologist']
+
+/** QB-Q7 B (11 Nov 2026): the browser's own speech recognition (Web Speech API), or null where there is none (then no mic). */
+export function speechRecognition() {
+  if (typeof window === 'undefined') return null
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null
+}
 
 // QB-Q5 B (13 Oct): the four chips under the hero bar. A chip puts a fill-in template into the field with its first
 // blank selected; the blank words are plain words the navigator reads as "choose a sensible default".
@@ -129,6 +141,16 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
   const listUp = inSheet || mini
   const [text, setText] = useState('')
   const EXAMPLES = useMemo(() => examplesFor(new Date()), [])   // the date rule: the dated example is computed at render time
+  const tagOf = useMemo(() => new Map(EXAMPLES.map((e, i) => [e, EXAMPLE_TAGS[i]])), [EXAMPLES])   // QB-Q12 B
+  // ── QB-Q7 B: the mic. A tap starts the browser's speech recognition; the words type themselves into the field while a red
+  // ring pulses; a pause (the recognition ends by itself) or Enter sends; a second tap stops and keeps the words to edit.
+  const SR = useMemo(() => speechRecognition(), [])
+  const [listening, setListening] = useState(false)
+  const [voiceNote, setVoiceNote] = useState('')
+  const recRef = useRef(null)
+  const voiceRef = useRef(false)      // the text in the field came from the mic (OS41 records "spoken")
+  useEffect(() => () => { try { recRef.current?.abort() } catch { /* gone */ } }, [])
+  useEffect(() => { if (!voiceNote) return undefined; const t = setTimeout(() => setVoiceNote(''), 5000); return () => clearTimeout(t) }, [voiceNote])   // the note stands in for the placeholder for 5 s
   // ── the typeahead (R6 D) ──
   const listId = useId().replace(/:/g, '')
   const formRef = useRef(null)
@@ -171,7 +193,7 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
   const activePool = inUse.pool
   const activeKind = inUse.kind
   const quiet = docked   // N3 B: the docked bar's ghost sits still — no typewriter, no caret
-  const ghostActive = !text && !busy && !travelling && !!activePool
+  const ghostActive = !text && !busy && !travelling && !listening && !voiceNote && !!activePool
   const reduceMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   // A fresh random order per pool (Fisher–Yates), so a refresh almost never starts on the same example.
   const orderRef = useRef({ key: null, order: [] })
@@ -243,6 +265,7 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ghostActive, reduceMotion, inUse.key, quiet])
   const ghostQuery = ghostActive ? exampleAt(idxRef.current) : null
+  const showTag = activeKind === 'examples' && !docked   // QB-Q12 B: the tags ride the landing's hero bar only (on a phone's docked bar they would push the example onto a second line)
   // On a phone the docked bar's follow-up opens the sheet with it in the sheet's field.
   const insertGhost = (e) => {
     if (!ghostQuery) return
@@ -282,8 +305,33 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
   }, [text, lineHeight])
   // Sending from the docked bar empties the field and lets go of it (the page is about to change; on phones the keyboard
   // goes), so the destination's follow-ups can start cycling with no user action; a click back in freezes them again.
-  const submit = (e) => { e?.preventDefault(); if (opensSheet) { openSheet(); return } const t = text; if (docked) { setText(''); inputRef.current?.blur() } send(t, { docked, inPlace: mini }) }
-  const clear = () => { setText(''); inputRef.current?.focus() }
+  // OS41: how the question came about, for the Journeys page (spoken, an example or a follow-up taken as it was, or typed)
+  const viaOf = (t) => (voiceRef.current ? 'voice' : tagOf.has(t) ? 'example' : (followups || []).includes(t) ? 'followup' : 'typed')
+  const sendText = (t, via) => { voiceRef.current = false; if (docked) { setText(''); inputRef.current?.blur() } send(t, { docked, inPlace: mini, via }) }
+  const stopListening = (keep = true) => { const r = recRef.current; if (!r) return; r.keep = keep; try { r.stop() } catch { /* ended */ } }
+  const submit = (e) => { e?.preventDefault(); if (opensSheet) { openSheet(); return } if (listening) stopListening(true); sendText(text, viaOf(text)) }
+  const listen = () => {
+    if (!SR || busy || travelling) return
+    if (recRef.current) { stopListening(true); inputRef.current?.focus(); return }
+    let rec
+    try { rec = new SR() } catch { setVoiceNote('Voice input is not available in this browser.'); return }
+    rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1
+    let heard = ''
+    rec.onresult = (ev) => { let said = ''; for (let i = 0; i < ev.results.length; i += 1) said += ev.results[i][0]?.transcript || ''; heard = said.slice(0, 500); voiceRef.current = true; setText(heard) }
+    rec.onerror = (ev) => {
+      const e = ev?.error
+      setVoiceNote(e === 'not-allowed' || e === 'service-not-allowed' ? 'The microphone is blocked for this site.' : e === 'no-speech' ? 'Nothing was heard. Try again.' : e === 'aborted' ? '' : 'Voice input stopped. Try again or type the question.')
+    }
+    rec.onend = () => {
+      const keep = rec.keep
+      recRef.current = null; setListening(false)
+      if (!keep && heard.trim()) sendText(heard.trim(), 'voice')   // a pause: the question goes
+    }
+    recRef.current = rec
+    setVoiceNote('')
+    try { rec.start(); setListening(true) } catch { recRef.current = null; setVoiceNote('Voice input is not available right now.') }
+  }
+  const clear = () => { voiceRef.current = false; setText(''); inputRef.current?.focus() }
   const onKeyDown = (e) => {
     // M2 A: on a phone the docked bar only opens the sheet (Enter or a typed character from a hardware keyboard too)
     if (opensSheet) { if (e.key === 'Enter' || e.key.length === 1) { e.preventDefault(); openSheet() } return }
@@ -316,7 +364,7 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
     if (el) { el.focus(); try { el.setSelectionRange(sel.start, sel.end) } catch { /* not focusable yet */ } }
   }, [text, ghostQuery, lineHeight])
   const ghostMeasureRef = useRef(null)
-  const placeholder = ghostQuery ? '' : docked && hasConversation ? 'Ask for another page or map…' : 'What are you looking for?'
+  const placeholder = listening && !text ? 'Listening…' : voiceNote && !text ? voiceNote : ghostQuery ? '' : docked && hasConversation ? 'Ask for another page or map…' : 'What are you looking for?'
   return (
     <form ref={formRef} onSubmit={submit} onMouseEnter={() => { hoverRef.current = true }} onMouseLeave={() => { hoverRef.current = false }} data-testid={inSheet ? 'sheet-ask-bar' : mini ? 'mini-ask-bar' : docked ? 'docked-ask-bar' : 'ask-bar'} data-opens-sheet={opensSheet ? 'true' : undefined} className="relative">
       <div className={cn('hcdp-ask', lines > 1 ? 'rounded-3xl' : 'rounded-full', docked ? 'min-h-11' : 'min-h-14 shadow-lg', busy && 'hcdp-ask-busy', opensSheet && 'cursor-text')} data-testid="ask-field" data-busy={busy ? 'true' : 'false'} data-lines={lines} data-hero={docked ? undefined : 'true'}
@@ -326,7 +374,7 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
         <span aria-hidden="true" className="hcdp-ask-ring" />
         <div className={cn('hcdp-ask-field relative flex min-h-[inherit] items-end', docked ? 'py-1 pl-3 pr-1' : 'py-2 pl-4 pr-2', glass && 'hcdp-ask-glass')} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} data-testid="ask-swipe">
           {/* no magnifier (user, 23 Oct 2026): the field starts at the left edge; the up arrow is the only mark */}
-          <textarea ref={inputRef} value={text} rows={1} onChange={(e) => setText(e.target.value.slice(0, 500))} autoComplete="off" enterKeyHint="send" readOnly={opensSheet || undefined}
+          <textarea ref={inputRef} value={text} rows={1} onChange={(e) => { if (!e.target.value) voiceRef.current = false; setText(e.target.value.slice(0, 500)) }} autoComplete="off" enterKeyHint="send" readOnly={opensSheet || undefined}
             onKeyDown={onKeyDown}
             onFocus={() => { setFocused(true); focusRef.current = true }} onBlur={() => { setFocused(false); focusRef.current = false }}
             aria-describedby={ghostQuery ? 'ask-ghost-hint' : undefined}
@@ -338,10 +386,11 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
             style={{ height: `${lines * lineHeight}px` }} />
           {ghostQuery && (
             <>
-              <span ref={ghostMeasureRef} aria-hidden="true" className={cn('hcdp-ghost-wrap invisible absolute top-0 text-[16px]', docked ? 'left-[16px] right-12' : 'left-[20px] right-14 sm:right-32 sm:text-[18px]')}>{ghostQuery}</span>
+              <span ref={ghostMeasureRef} aria-hidden="true" className={cn('hcdp-ghost-wrap invisible absolute top-0 text-[16px]', docked ? 'left-[16px] right-12' : 'left-[20px] right-14 sm:right-32 sm:text-[18px]')}>{showTag && tagOf.get(ghostQuery) && <ExampleTag tag={tagOf.get(ghostQuery)} testid={null} />}{ghostQuery}</span>
               <span id="ask-ghost-hint" className="sr-only">{activeKind === 'followups' ? 'Press Tab, or swipe right across the box, to insert the suggested follow-up question.' : 'Press Tab, or swipe right across the box, to insert the suggested example question.'}</span>
               <div aria-hidden="true" data-testid="composer-ghost" data-pool={activeKind} data-variant={quiet ? 'quiet' : 'typewriter'} className={cn('hcdp-ghost-wrap pointer-events-none absolute top-1/2 text-[16px] transition-opacity duration-300 motion-reduce:transition-none', docked ? cn('left-[16px] right-12 text-subtle', !listUp && !opensSheet && 'sm:right-28') : 'left-[20px] right-14 text-foreground/70 sm:right-32 sm:text-[18px]')} style={{ opacity: ghostShown ? 1 : 0, transform: `translate(${dragX}px, -50%)`, transition: dragX ? 'opacity .3s' : 'transform .18s ease, opacity .3s' }}>
                 {/* a tap on the follow-up's text drops it into the field (the rest of the field still just focuses) */}
+                {showTag && tagOf.get(ghostQuery) && <ExampleTag key={quiet ? `tag-${typed}` : 'tag'} tag={tagOf.get(ghostQuery)} className={quiet ? 'hcdp-ghost-in' : undefined} />}
                 <span key={quiet ? typed : 'typed'} data-testid="composer-ghost-text" onClick={activeKind === 'followups' ? insertGhost : undefined} className={cn(activeKind === 'followups' && 'pointer-events-auto cursor-text', quiet && 'hcdp-ghost-in inline-block')}>{typed}</span>
                 {!quiet && <span className={cn('ml-px inline-block h-[1.1em] w-px translate-y-[3px] bg-subtle align-baseline', reduceMotion || typed.length >= ghostQuery.length ? 'opacity-0' : 'hcdp-caret')} />}
                 {/* a faint › on devices without hover: the suggestion can be slid in */}
@@ -358,6 +407,15 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
+          {SR && !opensSheet && (!text || listening) && (
+            <button type="button" onClick={listen} aria-pressed={listening} aria-label={listening ? 'Stop listening' : 'Speak your question'} data-testid="ask-mic" data-listening={listening ? 'true' : 'false'}
+              title={listening ? 'Stop listening (the words stay in the box)' : 'Speak your question. The browser turns the speech into text.'}
+              className={cn('relative my-auto mr-1 grid shrink-0 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', docked ? 'h-8 w-8' : 'h-9 w-9', '[@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11',
+                listening ? 'hcdp-mic-live bg-destructive/10 text-destructive' : 'text-subtle hover:bg-muted hover:text-foreground')}>
+              <Mic className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+          <span className="sr-only" role="status" aria-live="polite" data-testid="ask-mic-status">{listening ? 'Listening' : voiceNote}</span>
           <button type="submit" disabled={opensSheet ? false : (!text.trim() || busy || travelling)} aria-label={opensSheet ? 'Ask AI' : 'Send'} data-solid={text.trim() ? 'true' : 'false'} className={cn('hcdp-send grid shrink-0 place-items-center rounded-full text-accent-foreground disabled:opacity-40', inSheet ? 'h-11 w-11' : docked ? 'h-9 w-9' : 'h-10 w-10', !inSheet && 'max-md:h-11 max-md:w-11 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11', opensSheet && 'opacity-40')}><ArrowUp className="h-4 w-4" /></button>
         </div>
       </div>
@@ -381,6 +439,11 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
       )}
     </form>
   )
+}
+
+/** QB-Q12 B: the small tag in front of a typed example (part of the ghost, so it is never inserted). */
+export function ExampleTag({ tag, className, testid = 'example-tag' }) {
+  return <span data-testid={testid || undefined} className={cn('mr-1.5 inline-flex items-center rounded-full border border-border bg-card/70 px-1.5 align-[2px] text-[12px] font-medium leading-5 text-subtle', className)}>{tag}</span>
 }
 
 /** V3-N18 C (11 Nov 2026): a reply the server built by keyword because the AI was not answering (or today's budget was

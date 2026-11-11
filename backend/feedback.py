@@ -16,7 +16,15 @@ identity) and the team's triage: `status` new | reviewed | fixed | wontfix and a
 
 The admin reads both tables as ONE review list (`review`), with a CSV and an export of the 👎 / wrong-page rows that
 named a page as navigator eval cases shaped like backend/data/usecases.json entries. Nothing about the visitor is
-stored: no address, no user agent, no cookie, no id.
+stored: no address, no user agent, no cookie.
+
+RG1 A (the 10 Nov review, approved 11 Nov 2026, the website's part): "My feedback" and renaming follow a per-browser key,
+not the typed name. The browser makes a random key once (localStorage) and sends it as X-Feedback-Key; the store keeps
+only its SHA-256 (`author_hash`), never the key. A name typed by someone else therefore no longer opens or renames
+anyone's feedback. Rows written before this change carry no key and stay readable by the admin only. The reviewers'
+names and other people's typed text (notes, quotes, the wrong-page text) are shown with the admin key only; "Others"
+without it lists what kind of feedback each item is, its page and its status. Both CSV writers escape spreadsheet
+formulas.
 
 SQLite at FEEDBACK_DB (/app/data/feedback.sqlite in the container, on the `feedback_data` volume; backend/cache/
 feedback.sqlite in development), WAL, one short-lived connection per call behind a lock — two uvicorn workers
@@ -26,6 +34,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import hashlib
 import io
 import json
 import re
@@ -33,6 +42,8 @@ import sqlite3
 import threading
 import uuid
 from pathlib import Path
+
+from journeys import csv_cell
 
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 COLUMNS = ["id", "created_at", "ask", "reply", "destination", "overview_id", "wanted_title", "wanted_url", "wanted_text", "chose_path", "chose_at"]
@@ -55,6 +66,16 @@ REVIEW_COLUMNS = ["id", "created_at", "kind", "rating", "feature", "page_path", 
 REVIEW_CSV_HEADER = ["id", "when", "kind", "rating", "feature", "page_path", "page_title", "quote", "ask", "reply", "overview_id", "wanted_title", "wanted_url",
                      "wanted_text", "chose_instead", "text", "reviewer_name", "status", "admin_note", "updated_at"]
 TITLE_LEN = 80
+# The per-browser key (RG1 A): 32 to 64 lowercase hex characters, made by the browser; only its hash is stored.
+AUTHOR_KEY_RE = re.compile(r"^[0-9a-f]{32,64}$")
+
+
+def author_hash(key: str | None) -> str | None:
+    """The stored form of a browser's feedback key (SHA-256, hex); None for a missing or malformed key."""
+    k = (key or "").strip()
+    if not AUTHOR_KEY_RE.match(k):
+        return None
+    return hashlib.sha256(("hcdp-feedback:" + k).encode("utf-8")).hexdigest()
 
 
 def _now() -> str:
@@ -106,10 +127,26 @@ def item_title(row: dict) -> str:
     w = row.get("wanted") if isinstance(row.get("wanted"), dict) else None
     if row.get("kind") == "wrong_page" or (row.get("kind") == "thumbs" and row.get("rating") == "down" and w):
         want = (w or {}).get("title") or (w or {}).get("text") or (w or {}).get("url") or "another page"
-        return f"Wrong page — wanted {want}"[:TITLE_LEN]
+        return f"Wrong page, wanted {want}"[:TITLE_LEN]
     feature = FEATURE_LABELS.get(row.get("feature") or "", "the site")
     if row.get("kind") == "thumbs":
         return f"Thumbs {'up' if row.get('rating') == 'up' else 'down'} on {'an' if feature[:1].lower() in 'aeiou' else 'a'} {feature}"
+    return f"Feedback on {feature}"
+
+
+def public_title(row: dict) -> str:
+    """The title "Others" shows without the admin key: what kind of feedback it is, never the words anyone typed (no
+    note, no quote, no wrong-page text). A wrong-page report that picked one of the answer's alternatives names that
+    page's title, which comes from the catalogue, not from the visitor."""
+    w = row.get("wanted") if isinstance(row.get("wanted"), dict) else None
+    feature = FEATURE_LABELS.get(row.get("feature") or "", "the site")
+    if row.get("kind") == "wrong_page" or (row.get("kind") == "thumbs" and row.get("rating") == "down" and w):
+        picked = (w or {}).get("title") if (w or {}).get("url") else None
+        return f"Wrong page, wanted {picked}"[:TITLE_LEN] if picked else "Wrong page"
+    if row.get("kind") == "thumbs":
+        return f"Thumbs {'up' if row.get('rating') == 'up' else 'down'} on {'an' if feature[:1].lower() in 'aeiou' else 'a'} {feature}"
+    if row.get("kind") == "selection":
+        return f"Note on a passage ({feature})"
     return f"Feedback on {feature}"
 
 
@@ -193,6 +230,11 @@ class FeedbackStore:
                 "admin_note TEXT, updated_at TEXT)"
             )
             c.execute("CREATE INDEX IF NOT EXISTS feedback_reviewer ON feedback (reviewer_name)")
+            # RG1 A: the hash of the browser key that wrote the row (NULL for rows written before 11 Nov 2026)
+            fcols = {r["name"] for r in c.execute("PRAGMA table_info(feedback)").fetchall()}
+            if "author_hash" not in fcols:
+                c.execute("ALTER TABLE feedback ADD COLUMN author_hash TEXT")
+            c.execute("CREATE INDEX IF NOT EXISTS feedback_author ON feedback (author_hash)")
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -236,30 +278,32 @@ class FeedbackStore:
         w = csv.writer(out, lineterminator="\r\n")
         w.writerow(CSV_HEADER)
         for r in self.rows(5000):
-            w.writerow([r[k] if r[k] is not None else "" for k in COLUMNS])
+            w.writerow([csv_cell(r[k]) for k in COLUMNS])
         return out.getvalue()
 
     # ----- writes (feedback, F1–F5) ----------------------------------------------
     def add(self, item: dict) -> str:
-        """One feedback item (validated by the endpoint); returns its id. `wanted` is {title, url} | {text} | None."""
+        """One feedback item (validated by the endpoint); returns its id. `wanted` is {title, url} | {text} | None;
+        `author_hash` the hash of the browser's key (author_hash()), or None."""
         fid = uuid.uuid4().hex
         with self._lock, self._connect() as c:
             c.execute(
-                "INSERT INTO feedback (id, created_at, kind, rating, feature, page_path, page_title, quote, ask, reply, overview_id, wanted, text, reviewer_name, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new')",
+                "INSERT INTO feedback (id, created_at, kind, rating, feature, page_path, page_title, quote, ask, reply, overview_id, wanted, text, reviewer_name, "
+                "author_hash, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new')",
                 (fid, _now(), item.get("kind") or "tab", item.get("rating") or None, item.get("feature") or "other", item.get("page_path") or None,
                  item.get("page_title") or None, item.get("quote") or None, item.get("ask") or None, item.get("reply") or None, item.get("overview_id") or None,
-                 _wanted_json(item.get("wanted")), item.get("text") or None, (item.get("reviewer_name") or "").strip() or None),
+                 _wanted_json(item.get("wanted")), item.get("text") or None, (item.get("reviewer_name") or "").strip() or None, item.get("author_hash") or None),
             )
         return fid
 
-    def rename(self, old: str, new: str) -> int:
-        """The reviewer changed their name: every item under the old name (case-insensitive) is relabelled. Returns the count."""
-        old, new = (old or "").strip(), (new or "").strip()
-        if not old or not new:
+    def rename(self, author: str | None, new: str) -> int:
+        """The reviewer changed their name: every item this browser wrote (by its key's hash) is relabelled. Returns the
+        count. Items under the same name from another browser are not touched."""
+        new = (new or "").strip()
+        if not author or not new:
             return 0
         with self._lock, self._connect() as c:
-            cur = c.execute("UPDATE feedback SET reviewer_name = ?, updated_at = ? WHERE lower(reviewer_name) = lower(?)", (new, _now(), old))
+            cur = c.execute("UPDATE feedback SET reviewer_name = ?, updated_at = ? WHERE author_hash = ?", (new, _now(), author))
             return cur.rowcount
 
     def set_status(self, fid: str, status: str | None = None, admin_note: str | None = None) -> dict | None:
@@ -329,39 +373,49 @@ class FeedbackStore:
                 return rows[0]
             return next((r for r in self._wrong_rows(c, 5000) if r["id"] == fid), None)
 
-    def mine(self, name: str, limit: int = 200) -> list[dict]:
-        """The reviewer's own items (by name, case-insensitive), newest first — without the team's note."""
-        name = (name or "").strip()
-        if not name:
+    def mine(self, author: str | None, limit: int = 200) -> list[dict]:
+        """The items this browser wrote (by its key's hash), newest first — without the team's note."""
+        if not author:
             return []
         with self._lock, self._connect() as c:
-            rows = self._feedback_rows(c, "WHERE lower(reviewer_name) = lower(?)", (name,), limit)
+            rows = self._feedback_rows(c, "WHERE author_hash = ?", (author,), limit)
         for r in rows:
             r.pop("admin_note", None)
             r["title"] = item_title(r)
         return rows
 
-    def names(self, limit: int = 50) -> list[str]:
+    def names(self, author: str | None = None, everyone: bool = False, limit: int = 50) -> list[str]:
         """The reviewer names already saved with feedback (most recent first, case-insensitive duplicates folded), for
-        the panel's name picker (15 Oct)."""
+        the panel's name picker (15 Oct). RG1 A: everyone's names for the admin only; otherwise the names this browser
+        has used (by its key's hash); with neither, none."""
+        if not everyone and not author:
+            return []
+        where, args = ("", ()) if everyone else ("AND author_hash = ?", (author,))
         with self._lock, self._connect() as c:
             cur = c.execute("SELECT reviewer_name, MAX(created_at) AS last FROM feedback WHERE reviewer_name IS NOT NULL AND trim(reviewer_name) != '' "
-                            "GROUP BY lower(trim(reviewer_name)) ORDER BY last DESC LIMIT ?", (max(1, min(int(limit), 500)),))
+                            f"{where} GROUP BY lower(trim(reviewer_name)) ORDER BY last DESC LIMIT ?", (*args, max(1, min(int(limit), 500))))
             return [str(r[0]).strip() for r in cur.fetchall()]
 
-    def others(self, exclude_name: str | None = None, limit: int = 200) -> list[dict]:
-        """Everyone else's items as titles and statuses only — no names, no text, no quotes beyond the title line; the
-        anonymous wrong-page reports count as others."""
-        ex = (exclude_name or "").strip()
+    def others(self, author: str | None = None, admin: bool = False, limit: int = 200) -> list[dict]:
+        """Everyone else's items (all but this browser's own); the anonymous wrong-page reports count as others.
+        Without the admin key: the kind of feedback (public_title), the feature, the page and the status, never a name
+        or a word anyone typed. With it (`admin`): the title from the text or quote, and the reviewer's name."""
         with self._lock, self._connect() as c:
-            if ex:
-                rows = self._feedback_rows(c, "WHERE reviewer_name IS NULL OR lower(reviewer_name) != lower(?)", (ex,), limit)
+            if author:
+                rows = self._feedback_rows(c, "WHERE author_hash IS NULL OR author_hash != ?", (author,), limit)
             else:
                 rows = self._feedback_rows(c, "", (), limit)
             rows = rows + self._wrong_rows(c, limit)
         rows.sort(key=lambda r: _when_key(r["created_at"]), reverse=True)
-        return [{"id": r["id"], "created_at": r["created_at"], "kind": r["kind"], "rating": r["rating"], "feature": r["feature"], "page_path": r["page_path"],
-                 "title": item_title(r), "status": r["status"]} for r in rows[: max(1, min(int(limit), 5000))]]
+        out = []
+        for r in rows[: max(1, min(int(limit), 5000))]:
+            d = {"id": r["id"], "created_at": r["created_at"], "kind": r["kind"], "rating": r["rating"], "feature": r["feature"], "page_path": r["page_path"],
+                 "title": item_title(r) if admin else public_title(r), "status": r["status"]}
+            if admin:
+                d["reviewer_name"] = r.get("reviewer_name")
+                d["quote"] = r.get("quote")
+            out.append(d)
+        return out
 
     def review(self, kind: str | None = None, feature: str | None = None, status: str | None = None, limit: int = MAX_ROWS) -> list[dict]:
         """The admin's unified list over both tables, newest first, optionally filtered by kind, feature and status."""
@@ -398,5 +452,5 @@ class FeedbackStore:
         for r in rows:
             wd = r.get("wanted") if isinstance(r.get("wanted"), dict) else {}
             flat = {**r, "wanted_title": wd.get("title"), "wanted_url": wd.get("url"), "wanted_text": wd.get("text")}
-            w.writerow([flat.get(k) if flat.get(k) is not None else "" for k in REVIEW_COLUMNS])
+            w.writerow([csv_cell(flat.get(k)) for k in REVIEW_COLUMNS])
         return out.getvalue()

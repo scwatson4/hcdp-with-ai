@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { ClipboardCopy, Download, FileJson, KeyRound, Trash2 } from 'lucide-react'
 import { FEATURES, FEATURE_LABEL, KINDS, KIND_LABEL, STATUSES, STATUS_LABEL, clip } from '../feedback/features'
 import { BACKLOG_TIP, backlogEntry } from '../feedback/backlog'
@@ -17,6 +18,9 @@ export const KEY_STORAGE = 'hcdp-admin-key'
 
 const readKey = () => { try { return window.sessionStorage.getItem(KEY_STORAGE) || '' } catch { return '' } }
 const writeKey = (k) => { try { if (k) window.sessionStorage.setItem(KEY_STORAGE, k); else window.sessionStorage.removeItem(KEY_STORAGE) } catch { /* no storage */ } }
+// shared with the Journeys page (OS41) and the feedback panel's admin view of "Others" (RG1 A)
+export const readAdminKey = readKey
+export const writeAdminKey = writeKey
 
 const when = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso || '' : d.toLocaleString('en-US', { timeZone: 'Pacific/Honolulu', dateStyle: 'medium', timeStyle: 'short' }) }
 const query = (f) => { const p = new URLSearchParams(); for (const k of ['kind', 'feature', 'status']) if (f[k]) p.set(k, f[k]); const s = p.toString(); return s ? `?${s}` : '' }
@@ -202,7 +206,7 @@ export default function AdminFeedback() {
     <article className="mx-auto w-full max-w-7xl px-4 py-8 sm:py-10" data-testid="admin-feedback">
       <header>
         <h1 className="font-display text-2xl sm:text-3xl">Feedback review</h1>
-        <p className="mt-2 max-w-3xl text-sm text-subtle">What the HCDP team’s reviewers said about the site — thumbs on AI answers and overviews, notes on selected passages, the Give feedback tab — and the visitors’ “Wrong page?” reports. Admin only; nothing about anyone’s connection is stored.</p>
+        <p className="mt-2 max-w-3xl text-sm text-subtle">What the HCDP team’s reviewers said about the site — thumbs on AI answers and overviews, notes on selected passages, the Give feedback tab — and the visitors’ “Wrong page?” reports. Admin only; nothing about anyone’s connection is stored. <Link to="/admin/journeys" className="underline underline-offset-2 hover:text-foreground">Journeys</Link></p>
       </header>
       {status === 'disabled' && <p className="mt-6 rounded-md border border-border bg-surface p-4 text-sm" role="status" data-testid="admin-disabled">The admin view is not enabled on this instance (no ADMIN_KEY is set).</p>}
       {askKey && (

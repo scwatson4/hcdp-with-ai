@@ -1,6 +1,7 @@
 // The AI-prepared download's client side of CONTRACT.md "The AI-prepared download" (13 Oct): the two endpoints, the
 // package address, the picks, the estimate and the Export-form prefill derived from a plan. Pure functions apart from
 // the two fetches; the visitor's HCDP API key only ever travels in the prepare request's body.
+import { track } from '../lib/journey'
 
 export const PLAN_URL = '/api/download/plan'
 export const PREPARE_URL = '/api/download/prepare'
@@ -46,7 +47,7 @@ export async function preparePackage(body, { signal } = {}) {
     throw new Error('HCDP did not answer. Check your connection and try again.')
   }
   if (!resp.ok) throw new Error((await readDetail(resp)) || `The package could not be made (${resp.status}). Try again in a moment.`)
-  if (resp.status === 202) return { kind: 'email', ...(await resp.json()) }
+  if (resp.status === 202) { track('download', { what: 'e-mailed package (AI-prepared)' }); return { kind: 'email', ...(await resp.json()) } }   // OS41
   const blob = await resp.blob()
   return { kind: 'zip', blob, filename: filenameFrom(resp.headers.get('content-disposition'), 'hcdp_package.zip'), files: Number(resp.headers.get('x-hcdp-files')) || null, packagePath: resp.headers.get('x-package-path') || null }
 }

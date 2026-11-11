@@ -17,6 +17,7 @@ import { ApiRoute, ClimateSummaryEmbed, ExtremeEventsRoute, GuamEmbed, MesonetRo
 import DownloadPage from './download/DownloadPage'
 import NotFound from './pages/NotFound'
 import AdminFeedback from './pages/AdminFeedback'
+import AdminJourneys from './pages/AdminJourneys'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -55,6 +56,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
               <Route path="download" element={<DownloadPage />} />
               <Route path="viewer/*" element={<ViewerPage />} />
               <Route path="admin/feedback" element={<AdminFeedback />} />   {/* P4 A: linked nowhere; type the address */}
+              <Route path="admin/journeys" element={<AdminJourneys />} />   {/* OS41: linked from the feedback review page only */}
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>

@@ -386,7 +386,7 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
 /** V3-N18 C (11 Nov 2026): a reply the server built by keyword because the AI was not answering (or today's budget was
  *  spent) carries this small grey tag in front, so nobody takes it for an AI answer. */
 export function KeywordTag() {
-  return <span data-testid="keyword-tag" title="Ask AI is not answering, so these pages are matched by keyword, not written by AI." className="mr-1.5 inline-flex items-center rounded-full border border-border bg-canvas px-2 py-px align-[1px] text-[11px] font-medium leading-4 text-subtle">Keyword matches</span>
+  return <span data-testid="keyword-tag" title="Ask AI is not answering, so these pages are matched by keyword, not written by AI." className="mr-1.5 inline-flex items-center rounded-full border border-border bg-canvas px-2 py-px align-[1px] text-[12px] font-medium leading-4 text-subtle">Keyword matches</span>
 }
 
 /**

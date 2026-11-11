@@ -26,6 +26,9 @@ import { OverviewFeedback } from '../feedback/Thumbs'
 // one-line field and Send. A row reports the want (reportWrongPage) and opens that page with no AI call (choose);
 // Other reports the text and asks the assistant with it. The visitor's next page is attached to the report by the provider.
 // F1 A (13 Oct): the review-period 👍 / 👎 sit at the right of that last row (feedback/Thumbs.jsx, OverviewFeedback).
+// UI7 A (11 Nov, "Three tidy rows"): open, the overview is three rows: the label with only the CITED sources beside it
+// (a source no sentence cites is not listed; the rest are numbered again 1, 2, 3…), the sentences in the page's dark type,
+// and a small "Show more" with the thumbs and "Wrong page?" beside it. Closed, its strip is 44 px tall (portal.css).
 export const CHUNK_STAGGER_MS = 350
 // 15 Oct: a cached page overview (a mirrored or app page opened directly) waits closed — "AI Overview ›" — for a tap, and
 // then plays the same beat as a live one — the header, then
@@ -150,27 +153,42 @@ function Star({ id }) {
   )
 }
 
+/**
+ * UI7 A (11 Nov, "Three tidy rows"): only the sources a sentence cites are listed (in the shown or the "more" sentences),
+ * in their original order and numbered again 1, 2, 3… so the list and the superscripts never skip a number.
+ * → { list: [{ n, source }], number: Map(original index → shown number) }.
+ */
+export function citedSources(sources = [], cites = [], moreCites = []) {
+  const used = new Set()
+  for (const row of [...(cites || []), ...(moreCites || [])]) for (const k of row || []) if (sources[k - 1]) used.add(k)
+  const list = []
+  const number = new Map()
+  sources.forEach((s, i) => { if (used.has(i + 1)) { number.set(i + 1, list.length + 1); list.push({ n: list.length + 1, source: s }) } })
+  return { list, number }
+}
+
 /** The superscript source links after a sentence. */
-function Cites({ cites, sources, testid }) {
-  const list = (cites || []).filter((k) => sources[k - 1])
+function Cites({ cites, sources, number, testid }) {
+  const list = (cites || []).filter((k) => sources[k - 1] && number.has(k))
   if (!list.length) return null
   return (
     <span className="ml-0.5 whitespace-nowrap" data-testid={testid}>
       {list.map((k) => (
         <a key={k} href={sources[k - 1].url} target="_blank" rel="noopener noreferrer" className="ml-px text-[10px] text-subtle hover:underline" title={sources[k - 1].title} data-testid="ai-summary-cite">
-          {superscript(k)}<span className="sr-only"> source {k}: {sources[k - 1].title} (opens in a new tab)</span>
+          {superscript(number.get(k))}<span className="sr-only"> source {number.get(k)}: {sources[k - 1].title} (opens in a new tab)</span>
         </a>
       ))}
     </span>
   )
 }
 
-function Chunks({ chunks, cites, sources, reduce, testid, chunkTestid, small = false }) {
+function Chunks({ chunks, cites, sources, number, reduce, testid, chunkTestid, small = false }) {
+  // UI7 A: the sentences in the page's dark type (the mirror's body grey #777 read as faint)
   return (
-    <div className={cn('max-w-3xl leading-relaxed', small ? 'text-[14px]' : 'text-[15px]')} data-testid={testid}>
+    <div className={cn('max-w-3xl leading-relaxed text-foreground', small ? 'text-[14px]' : 'text-[15px]')} data-testid={testid}>
       {chunks.map((c, i) => (
         <p key={i} className="hcdp-ai-chunk" style={reduce ? undefined : { animationDelay: `${i * CHUNK_STAGGER_MS}ms` }} data-testid={chunkTestid}>
-          {renderTerms(c)}<Cites cites={cites?.[i]} sources={sources} testid={`${chunkTestid}-cites`} />
+          {renderTerms(c)}<Cites cites={cites?.[i]} sources={sources} number={number} testid={`${chunkTestid}-cites`} />
         </p>
       ))}
     </div>
@@ -218,17 +236,33 @@ export function SummaryBlock({ summary, open = true, onToggle, send, choose, rep
   const rows = chat ? [] : followups
   const hasMore = moreChunks.length > 0 || extra.length > 0 || rows.length > 0
   const Chevron = open ? ChevronDown : ChevronRight
+  const cited = citedSources(sources, cites, moreCites)
+  const ready = shown === 'ready'
   return (
     <section ref={ref} aria-label="AI Overview" data-testid="ai-summary" data-status={shown} data-open={open ? 'true' : 'false'} data-kind={summary.page ? 'page' : 'answer'} data-variant={variant}
       className={cn('hcdp-ai-summary relative pl-4', className)} style={{ scrollMarginTop: 'calc(var(--hcdp-sticky-h, 7rem) + 1rem)' }}>
       <span aria-hidden="true" className="hcdp-ai-summary-rule" />
-      <div className="flex items-center gap-2" data-testid="ai-summary-header">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5" data-testid="ai-summary-header">
         {/* 18 Oct: the header is the toggle — "AI Overview ⌄" open, "AI Overview ›" closed — in place of the ✕ */}
         <button type="button" onClick={toggle} aria-expanded={open} aria-controls={bodyId} data-testid="ai-overview-toggle"
           className="inline-flex items-center gap-2 rounded-md py-1 pr-1 text-[13px] font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11">
           <Star id={gradId} /><span data-testid="ai-overview-title">AI Overview</span>
           <Chevron className="-ml-1 h-3.5 w-3.5 shrink-0 -translate-y-[1.5px] text-subtle" strokeWidth={2.25} aria-hidden="true" data-testid="ai-overview-chevron" data-direction={open ? 'down' : 'right'} />
         </button>
+        {/* UI7 A: row one is the label with the cited sources beside it (they wrap under it on a narrow screen) */}
+        {ready && cited.list.length > 0 && (
+          <p className="min-w-0 text-[13px] leading-snug text-subtle" data-testid="ai-summary-sources">
+            From HCDP:{' '}
+            {cited.list.map(({ n, source: s }) => (
+              <span key={s.url}>
+                {n > 1 && ' · '}
+                <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
+                  <span className="sr-only">source {n}: </span><span aria-hidden="true">{superscript(n)} </span>{s.title}<span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              </span>
+            ))}
+          </p>
+        )}
       </div>
       <div id={bodyId} hidden={!open} data-testid="ai-summary-body">
       {shown === 'pending' && (
@@ -238,27 +272,14 @@ export function SummaryBlock({ summary, open = true, onToggle, send, choose, rep
       )}
       {shown === 'ready' && (
         <>
-          {sources.length > 0 && (
-            <p className="mt-1.5 text-[13px] text-subtle" data-testid="ai-summary-sources">
-              From HCDP:{' '}
-              {sources.map((s, i) => (
-                <span key={s.url}>
-                  {i > 0 && ' · '}
-                  <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
-                    <span className="sr-only">source {i + 1}: </span><span aria-hidden="true">{superscript(i + 1)} </span>{s.title}<span className="sr-only"> (opens in a new tab)</span>
-                  </a>
-                </span>
-              ))}
-            </p>
-          )}
           <div className="mt-1.5">
-            <Chunks chunks={chunks} cites={cites} sources={sources} reduce={reduce} testid="ai-summary-text" chunkTestid="ai-summary-chunk" small={chat} />
+            <Chunks chunks={chunks} cites={cites} sources={sources} number={cited.number} reduce={reduce} testid="ai-summary-text" chunkTestid="ai-summary-chunk" small={chat} />
           </div>
           {hasMore && (
             <>
               {more && (
                 <div className="mt-3 space-y-3" data-testid="ai-summary-more">
-                  {moreChunks.length > 0 && <Chunks chunks={moreChunks} cites={moreCites} sources={sources} reduce={reduce} testid="ai-summary-more-text" chunkTestid="ai-summary-more-chunk" small={chat} />}
+                  {moreChunks.length > 0 && <Chunks chunks={moreChunks} cites={moreCites} sources={sources} number={cited.number} reduce={reduce} testid="ai-summary-more-text" chunkTestid="ai-summary-more-chunk" small={chat} />}
                   {extra.length > 0 && (
                     <p className="hcdp-ai-chunk text-[13px] text-subtle" style={reduce ? undefined : { animationDelay: `${moreChunks.length * CHUNK_STAGGER_MS}ms` }} data-testid="ai-summary-also">
                       Also:{' '}
@@ -285,13 +306,18 @@ export function SummaryBlock({ summary, open = true, onToggle, send, choose, rep
                   )}
                 </div>
               )}
-              <button type="button" onClick={() => setMore((o) => !o)} aria-expanded={more}
-                className={cn('mt-3 flex w-full items-center justify-center gap-1 rounded-full border border-border text-[13px] text-foreground hover:bg-muted [@media(pointer:coarse)]:min-h-11', chat ? 'h-8' : 'h-9')} data-testid="ai-summary-toggle">
-                {more ? <>Show less <ChevronUp className="h-4 w-4" aria-hidden="true" /></> : <>Show more <ChevronDown className="h-4 w-4" aria-hidden="true" /></>}
-              </button>
             </>
           )}
-          {!chat && <OverviewFeedback summary={summary}>{reportWrongPage && <WrongPage summary={summary} send={send} choose={choose} reportWrongPage={reportWrongPage} />}</OverviewFeedback>}
+          {/* UI7 A: row three is a small "Show more" with the thumbs (and "Wrong page?") beside it */}
+          {(hasMore || !chat) && <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="ai-summary-footer">
+            {hasMore && (
+              <button type="button" onClick={() => setMore((o) => !o)} aria-expanded={more}
+                className="inline-flex h-[30px] shrink-0 items-center justify-center gap-1 rounded-full border border-border px-3 text-[13px] text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11" data-testid="ai-summary-toggle">
+                {more ? <>Show less <ChevronUp className="h-4 w-4" aria-hidden="true" /></> : <>Show more <ChevronDown className="h-4 w-4" aria-hidden="true" /></>}
+              </button>
+            )}
+            {!chat && <OverviewFeedback summary={summary}>{reportWrongPage && <WrongPage summary={summary} send={send} choose={choose} reportWrongPage={reportWrongPage} />}</OverviewFeedback>}
+          </div>}
         </>
       )}
       </div>

@@ -230,6 +230,42 @@ describe('a mirrored page', () => {
   })
 })
 
+describe('a mirrored page on its way (UI3 A)', () => {
+  it('shows its title band at once, keeps the room and the overview strip, and moves the header line; no ring; then the copy fades in', async () => {
+    let release
+    const gate = new Promise((r) => { release = r })
+    const base = fetch.getMockImplementation()
+    fetch.mockImplementation((url, init) => (url.startsWith('/api/portal/page?path=') ? gate.then(() => base(url, init)) : base(url, init)))
+    renderAt('/about/history')
+    await flush(10)
+    expect(screen.getByTestId('mirror-band')).toHaveTextContent('HCDP History')           // the title at once
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(document.documentElement.getAttribute('data-page-loading')).toBe('true')       // the header's line moves
+    const wait = screen.getByTestId('mirror-loading')
+    expect(wait).toHaveAttribute('role', 'status'); expect(wait).toHaveTextContent('Loading the page')
+    expect(wait.querySelector('.hcdp-comet-ring')).toBeNull()                            // no ring
+    expect(screen.getByTestId('mirror-overview').className).toContain('hcdp-mirror-waiting')
+    expect(before(screen.getByTestId('mirror-overview'), screen.getByTestId('mirror-band'))).toBe(true)
+    release()
+    await flush(10)
+    expect(document.documentElement.hasAttribute('data-page-loading')).toBe(false)
+    expect(screen.queryByTestId('mirror-loading')).toBeNull()
+    expect(screen.getByTestId('mirror-content').className).toContain('hcdp-mirror-fade')
+    expect(screen.getByTestId('mirror-overview').className).not.toContain('hcdp-mirror-waiting')
+    expect(screen.getByTestId('mirror-band')).toHaveTextContent('HCDP History')
+  })
+
+  it('a page with no band on HCDP draws none while loading either; an error clears the line', async () => {
+    fetch.mockImplementation(() => new Promise(() => {}))
+    renderAt('/about/team')
+    await flush(10)
+    expect(screen.queryByTestId('mirror-band')).toBeNull()
+    expect(document.documentElement.getAttribute('data-page-loading')).toBe('true')
+    cleanup()
+    expect(document.documentElement.hasAttribute('data-page-loading')).toBe(false)       // unmounting lets go
+  })
+})
+
 describe('the AI overview on a mirrored page', () => {
   it('a direct load shows the page’s cached overview (QB-O1 B) collapsed at the top, above the band; opened: sources, sentences with bold key terms, no "Wrong page?"', async () => {
     pages['/about/history'] = { ...HISTORY, overview: OVERVIEW }

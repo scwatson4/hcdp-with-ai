@@ -118,7 +118,7 @@ export function OverviewFeedback({ summary, children }) {
   useEffect(() => { const el = ref.current; registerExchange(el?.closest('[data-testid="ai-summary"]') || el, exchange) }, [exchange])
   if (!fb || !exchange) return children ?? null
   return (
-    <div ref={ref} data-testid="overview-feedback-wrap">
+    <div ref={ref} className="min-w-0 flex-1" data-testid="overview-feedback-wrap">
       <ThumbsRow feature="overview" exchange={exchange} what="this overview" after={children} testid="overview-feedback" />
     </div>
   )

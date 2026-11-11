@@ -835,6 +835,24 @@
 /* ── HCDP with AI: rainbow accents used sparingly ── */
 /* The header's hairline: the logo's spectrum, quiet (it is the one permanent instance). */
 .hcdp-hairline { height: 3px; background: var(--hcdp-rainbow); opacity: 0.8; }   /* was .hcdp-band — portal.css now owns that name */
+/* UI3 A (11 Nov, "One moving line"): while an inner page is on its way (lib/pageLoading.js sets html[data-page-loading]),
+   the hairline dims to a third and a brighter stretch of it sweeps left to right, 1.4 s a pass. Two mask layers add up:
+   a 30 % wash over the whole line and a 40 %-wide soft-edged window that moves. Reduced motion: the dimmed line, still. */
+html[data-page-loading] .hcdp-hairline {
+  opacity: 1;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%, #000 60%, transparent), linear-gradient(rgba(0, 0, 0, .3), rgba(0, 0, 0, .3));
+  mask-image: linear-gradient(90deg, transparent, #000 40%, #000 60%, transparent), linear-gradient(rgba(0, 0, 0, .3), rgba(0, 0, 0, .3));
+  -webkit-mask-size: 40% 100%, 100% 100%; mask-size: 40% 100%, 100% 100%;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  animation: hcdp-hairline-sweep 1.4s cubic-bezier(.45, 0, .55, 1) infinite;
+}
+@keyframes hcdp-hairline-sweep {
+  from { -webkit-mask-position: -70% 0, 0 0; mask-position: -70% 0, 0 0; }
+  to { -webkit-mask-position: 170% 0, 0 0; mask-position: 170% 0, 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-page-loading] .hcdp-hairline { animation: none; -webkit-mask-image: none; mask-image: none; opacity: .3; }
+}
 /* A 1.5 px rainbow border drawn with two backgrounds (card fill over the spectrum). */
 .hcdp-rainbow-border {
   border: 1.5px solid transparent;

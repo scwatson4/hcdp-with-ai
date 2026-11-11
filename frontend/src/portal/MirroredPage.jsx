@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import AISummary from '../assistant/AISummary'
+import { usePageLoading } from '../lib/pageLoading'
+import PAGE_TITLES from './pageTitles.json'
 import { useAssistantOptional } from '../assistant/AssistantProvider'
 import NotFound from '../pages/NotFound'
 import { originalFor } from '../site/original'
@@ -188,19 +190,24 @@ export default function MirroredPage({ path: forced, top = null, after = null, o
   useHashScroll(root)
   const fallback = useMemo(() => pageOverview(record, pathname), [record, pathname])
   usePageFollowups(fallback)
+  const loading = state.status === 'loading' && !record
+  usePageLoading(loading)
   if (state.status === 'missing') return state.hcdpUrl ? <MissingCard hcdpUrl={state.hcdpUrl} /> : <NotFound />
   if (state.status === 'error') return <MissingCard hcdpUrl={originalFor(pathname, search).url} />
-  const band = record?.band
+  // UI3 A (11 Nov): a page still on its way shows its title band at once (from pageTitles.json, built from the seed by
+  // scripts/page_titles.py), keeps the room the page will take so the footer stays below the fold, and the header's
+  // hairline moves (lib/pageLoading.js); then the overview and the copy fade in. No ring any more.
+  const band = record ? record.band : PAGE_TITLES[path] || null
   return (
     <div className="hcdp-mirror" data-testid="mirrored-page" data-slug={record?.slug || ''} data-source={record?.source || ''}>
       {top && <div className="hcdp-mirror-container hcdp-mirror-top">{top}</div>}
-      <div className="hcdp-mirror-container hcdp-mirror-overview" data-testid="mirror-overview"><AISummary fallback={fallback} /></div>
+      <div className={`hcdp-mirror-container hcdp-mirror-overview${loading ? ' hcdp-mirror-waiting' : ''}`} data-testid="mirror-overview"><AISummary fallback={fallback} /></div>
       {band && (
         <div className="hcdp-band" data-testid="mirror-band"><div className="hcdp-mirror-container"><h1>{band}</h1></div></div>
       )}
       {record && !band && !record.has_h1 && <h1 className="sr-only">{record.title}</h1>}
-      {!record && <div className="hcdp-mirror-loading" role="status" aria-label="Loading the page"><span className="hcdp-comet-ring" aria-hidden="true" /></div>}
-      {record && <ShadowContent record={record} onRender={(sr, rec) => { setRoot(sr); onRender?.(sr, rec) }} />}
+      {!record && <div className="hcdp-mirror-loading" role="status" data-testid="mirror-loading"><span className="sr-only">Loading the page</span></div>}
+      {record && <div className="hcdp-mirror-fade" data-testid="mirror-content"><ShadowContent record={record} onRender={(sr, rec) => { setRoot(sr); onRender?.(sr, rec) }} /></div>}
       {record?.copied_at && (
         <p className="hcdp-mirror-container hcdp-mirror-copied" data-testid="mirror-copied">
           Copied from HCDP on {copiedDate(record.copied_at)} · <a href={record.url} target="_blank" rel="noopener noreferrer">see the original<span className="sr-only"> (opens in a new tab)</span></a>

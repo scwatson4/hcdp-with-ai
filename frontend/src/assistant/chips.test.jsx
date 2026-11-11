@@ -23,13 +23,13 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 const mountLanding = () => render(<MemoryRouter initialEntries={['/']}><AssistantProvider><AssistantPanel /></AssistantProvider></MemoryRouter>)
 
 describe('the quick-start chips', () => {
-  it('render under the hero bar in the portal chip style: four, white with a 1 px border, 44 px on coarse pointers, centred and wrapping', () => {
+  it('render under the hero bar in the bar’s frosted glass (UI8 A): four, a light 1 px rim, no shadow, 44 px on coarse pointers, centred and wrapping', () => {
     mountLanding()
     const list = screen.getByTestId('ask-chips')
     expect(list.className).toContain('flex-wrap'); expect(list.className).toContain('justify-center')
     const chips = within(list).getAllByTestId('ask-chip')
     expect(chips.map((c) => c.textContent)).toEqual(['Rainfall maps', 'Live stations', 'Storm reports', 'Climate summary'])
-    chips.forEach((c) => { expect(c.className).toContain('bg-card'); expect(c.className).toContain('border'); expect(c.className).toContain('rounded-full'); expect(c.className).toContain('[@media(pointer:coarse)]:h-11') })
+    chips.forEach((c) => { expect(c.className).toContain('hcdp-ask-glass'); expect(c.className).not.toContain('bg-card'); expect(c.className).not.toMatch(/(^|\s)shadow/); expect(c.className).toContain('border-white/80'); expect(c.className).toContain('rounded-full'); expect(c.className).toContain('[@media(pointer:coarse)]:h-11') })
     expect(Boolean(screen.getByTestId('ask-field').compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)   // under the bar
     expect(CHIPS.map((c) => c.template)).toEqual(['Rainfall map for island on date', 'Live station data for place', 'The storm report for storm', 'Climate summary for month'])
   })

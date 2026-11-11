@@ -4,6 +4,7 @@ import { Instagram, Mail, ChevronDown } from 'lucide-react'
 import { SIDEBAR } from '../site/nav'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip'
 import AssistantPanel from '../assistant/AssistantPanel'
+import ProvenanceLine from '../components/ProvenanceLine'
 import { useAssistant } from '../assistant/AssistantProvider'
 import { cn } from '../lib/utils'
 import MapBackdrop, { OCEAN, useIsDark } from '../components/MapBackdrop'
@@ -33,11 +34,13 @@ export function Sidebar() {
       {/* 17 Oct: one quiet tooltip per button (hover or keyboard focus; nothing on touch) replaces the "What HCDP offers" cards that used to repeat these descriptions below the hero. */}
       <TooltipProvider delayDuration={250}>
       <ul className="mb-5 space-y-2 max-lg:mb-3" data-testid="sidebar-buttons">
+        {/* UI8 A (11 Nov, "Same page, calmer"): the coloured buttons are flat, with no dark outline and no shadow
+            (a transparent 1 px border keeps their size); the AI tool keeps its spectrum border (T1 A) without the shadow. */}
         {SIDEBAR.buttons.map((b) => {
-          const cls = 'block rounded-md border border-black/60 px-3 py-1.5 text-center font-nav text-[12.5px] font-bold uppercase tracking-[0.04em] text-white shadow-sm transition-transform hover:-translate-y-px hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:flex max-lg:min-h-11 max-lg:items-center max-lg:justify-center max-lg:text-[13px] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:items-center [@media(pointer:coarse)]:justify-center'
+          const cls = 'block rounded-md border border-transparent px-3 py-1.5 text-center font-nav text-[12.5px] font-bold uppercase tracking-[0.04em] text-white transition-transform hover:-translate-y-px hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:flex max-lg:min-h-11 max-lg:items-center max-lg:justify-center max-lg:text-[13px] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:items-center [@media(pointer:coarse)]:justify-center'
           if (b.ai) {
             // The AI data analysis tool: not a portal colour — white with the logo's spectrum as a 1.5 px border, dark type (T1 A).
-            return <li key={b.label}><Tooltip><TooltipTrigger asChild><a href={b.href} target="_blank" rel="noopener noreferrer" data-testid="sidebar-ai-tool" className="hcdp-rainbow-border block whitespace-nowrap rounded-md px-2 py-1.5 text-center font-nav text-[12px] font-bold uppercase tracking-[0.02em] text-foreground shadow-sm transition-transform hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:flex max-lg:min-h-11 max-lg:items-center max-lg:justify-center max-lg:text-[13px] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:items-center [@media(pointer:coarse)]:justify-center">{b.label}<span className="sr-only"> (opens in a new tab)</span></a></TooltipTrigger><TooltipContent side="left" className="max-w-[16rem] text-[12.5px] leading-snug" data-testid="sidebar-tip">{b.tip}</TooltipContent></Tooltip></li>
+            return <li key={b.label}><Tooltip><TooltipTrigger asChild><a href={b.href} target="_blank" rel="noopener noreferrer" data-testid="sidebar-ai-tool" className="hcdp-rainbow-border block whitespace-nowrap rounded-md px-2 py-1.5 text-center font-nav text-[12px] font-bold uppercase tracking-[0.02em] text-foreground transition-transform hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:flex max-lg:min-h-11 max-lg:items-center max-lg:justify-center max-lg:text-[13px] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:items-center [@media(pointer:coarse)]:justify-center">{b.label}<span className="sr-only"> (opens in a new tab)</span></a></TooltipTrigger><TooltipContent side="left" className="max-w-[16rem] text-[12.5px] leading-snug" data-testid="sidebar-tip">{b.tip}</TooltipContent></Tooltip></li>
           }
           return (
             <li key={b.label}>
@@ -88,7 +91,8 @@ export default function Landing() {
   useHeroOut(assistantRef, setHeroOut)
   return (
     <div className="mx-auto w-full max-w-[1440px]">
-      <div className="grid lg:grid-cols-[minmax(0,85fr)_minmax(210px,15fr)] lg:items-start">
+      {/* UI8 A (11 Nov): the hero stretches to the foot of the sidebar, so the map runs down beside it (was lg:items-start) */}
+      <div className="grid lg:grid-cols-[minmax(0,85fr)_minmax(210px,15fr)]" data-testid="landing-grid">
         {/* L1 pick B (2026-10-08): no heading over the map — the page's name is an sr-only h1 and the bar
             carries the question itself. The hero is a 45fr / auto / 55fr grid, so the bar's row sits at about
             45 % of the hero's height; a tall answers card still grows the hero as before. */}
@@ -101,6 +105,8 @@ export default function Landing() {
             <div data-testid="landing-assistant" ref={assistantRef}>
               <AssistantPanel glass />
             </div>
+            {/* OS12 (LM7 B, 11 Nov): what the box draws on, how recent, and How to cite */}
+            <ProvenanceLine />
           </div>
         </section>
         <Sidebar />

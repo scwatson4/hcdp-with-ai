@@ -20,9 +20,26 @@
 .hcdp-mirror-overview { padding-top: 24px; padding-bottom: 20px; }
 .hcdp-mirror-top { padding-top: 24px; }
 .hcdp-mirror-overview:empty, .hcdp-mirror-top:empty, .hcdp-embed-overview:empty { display: none; }
+/* UI7 A (11 Nov): a closed overview is a 44 px strip (8 + its 28 px header + 8; on touch screens the header is the 44 px
+   target itself), an open one is three tidy rows with a little less air above and below. */
+.hcdp-mirror-overview:has(> .hcdp-ai-summary[data-open="false"]),
+.hcdp-embed-overview:has(> .hcdp-ai-summary[data-open="false"]) { padding-top: 8px; padding-bottom: 8px; }
+.hcdp-mirror-overview:has(> .hcdp-ai-summary[data-open="true"]),
+.hcdp-embed-overview:has(> .hcdp-ai-summary[data-open="true"]) { padding-top: 16px; padding-bottom: 14px; }
+@media (pointer: coarse) {
+  .hcdp-mirror-overview:has(> .hcdp-ai-summary[data-open="false"]),
+  .hcdp-embed-overview:has(> .hcdp-ai-summary[data-open="false"]) { padding-top: 0; padding-bottom: 0; }
+}
 .hcdp-mirror-copied { margin: 0 auto; padding-bottom: 28px; font-size: 12px; color: #8a8a8a; }
 .hcdp-mirror-copied a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.hcdp-mirror-loading { min-height: 50vh; display: grid; place-items: center; }
+/* UI3 A (11 Nov): a page on its way keeps the room it will take (the footer stays below the fold) and the closed overview's
+   44 px strip, with nothing in it: the header's hairline carries the wait (globals.css). Then the copy and the overview
+   fade in, 240 ms; reduced motion shows them at once. */
+.hcdp-mirror-loading { min-height: calc(100dvh - var(--hcdp-sticky-h, 0px)); }
+.hcdp-mirror-overview.hcdp-mirror-waiting:empty { display: block; height: 44px; padding: 0; }
+.hcdp-mirror-fade, .hcdp-mirror-overview > .hcdp-ai-summary { animation: hcdp-mirror-fade 240ms ease-out both; }
+@keyframes hcdp-mirror-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .hcdp-mirror-fade, .hcdp-mirror-overview > .hcdp-ai-summary { animation: none; } }
 .hcdp-mirror-missing { padding: 48px 0 64px; }
 
 /* App shells as native embeds: a slim strip (the title and "Open full screen ↗"), then the app filling the viewport

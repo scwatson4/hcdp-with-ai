@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import AISummary from '../assistant/AISummary'
 import { usePageLoading } from '../lib/pageLoading'
 import PAGE_TITLES from './pageTitles.json'
+import PAGE_NAMES from './pageNames.json'
 import { useAssistantOptional } from '../assistant/AssistantProvider'
 import NotFound from '../pages/NotFound'
 import { originalFor } from '../site/original'
@@ -198,6 +199,9 @@ export default function MirroredPage({ path: forced, top = null, after = null, o
   // scripts/page_titles.py), keeps the room the page will take so the footer stays below the fold, and the header's
   // hairline moves (lib/pageLoading.js); then the overview and the copy fade in. No ring any more.
   const band = record ? record.band : PAGE_TITLES[path] || null
+  // 11 Nov, second pass: a page with no band on HCDP (Team, the Pacific pages, the posts) shows its known title as a quiet
+  // heading while it loads (pageNames.json, from the same seed); an address with no known title shows none.
+  const pendingName = !record && !band ? PAGE_NAMES[path] || null : null
   return (
     <div className="hcdp-mirror" data-testid="mirrored-page" data-slug={record?.slug || ''} data-source={record?.source || ''}>
       {top && <div className="hcdp-mirror-container hcdp-mirror-top">{top}</div>}
@@ -206,7 +210,13 @@ export default function MirroredPage({ path: forced, top = null, after = null, o
         <div className="hcdp-band" data-testid="mirror-band"><div className="hcdp-mirror-container"><h1>{band}</h1></div></div>
       )}
       {record && !band && !record.has_h1 && <h1 className="sr-only">{record.title}</h1>}
-      {!record && <div className="hcdp-mirror-loading" role="status" data-testid="mirror-loading"><span className="sr-only">Loading the page</span></div>}
+      {!record && (
+        <div className="hcdp-mirror-loading" role="status" data-testid="mirror-loading">
+          {pendingName
+            ? <div className="hcdp-mirror-container"><p className="hcdp-mirror-pending-title" data-testid="mirror-pending-title"><span className="sr-only">Loading </span>{pendingName}</p></div>
+            : <span className="sr-only">Loading the page</span>}
+        </div>
+      )}
       {record && <div className="hcdp-mirror-fade" data-testid="mirror-content"><ShadowContent record={record} onRender={(sr, rec) => { setRoot(sr); onRender?.(sr, rec) }} /></div>}
       {record?.copied_at && (
         <p className="hcdp-mirror-container hcdp-mirror-copied" data-testid="mirror-copied">

@@ -255,14 +255,27 @@ describe('a mirrored page on its way (UI3 A)', () => {
     expect(screen.getByTestId('mirror-band')).toHaveTextContent('HCDP History')
   })
 
-  it('a page with no band on HCDP draws none while loading either; an error clears the line', async () => {
+  it('a page with no band on HCDP shows its known title as a quiet heading while loading, no band; an error clears the line', async () => {
     fetch.mockImplementation(() => new Promise(() => {}))
     renderAt('/about/team')
     await flush(10)
     expect(screen.queryByTestId('mirror-band')).toBeNull()
+    expect(screen.getByTestId('mirror-pending-title')).toHaveTextContent('Team')
+    expect(screen.getByTestId('mirror-loading')).toHaveTextContent('Loading Team')
+    expect(screen.queryAllByRole('heading', { level: 1 })).toHaveLength(0)              // not a heading: the copy brings its own
     expect(document.documentElement.getAttribute('data-page-loading')).toBe('true')
     cleanup()
     expect(document.documentElement.hasAttribute('data-page-loading')).toBe(false)       // unmounting lets go
+  })
+})
+
+describe('pending titles (11 Nov)', () => {
+  it('names only band-less pages, each with a title', async () => {
+    const names = (await import('./pageNames.json')).default
+    const bands = (await import('./pageTitles.json')).default
+    const keys = Object.keys(names)
+    expect(keys.length).toBeGreaterThan(80)
+    for (const k of keys) { expect(bands[k]).toBeUndefined(); expect(names[k].trim().length).toBeGreaterThan(0) }
   })
 })
 

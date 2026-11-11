@@ -37,6 +37,9 @@
    fade in, 240 ms; reduced motion shows them at once. */
 .hcdp-mirror-loading { min-height: calc(100dvh - var(--hcdp-sticky-h, 0px)); }
 .hcdp-mirror-overview.hcdp-mirror-waiting:empty { display: block; height: 44px; padding: 0; }
+/* A band-less page's known title while it loads (11 Nov): HCDP's heading type, quiet, where the copy will start. */
+.hcdp-mirror-pending-title { margin: 0; padding: 28px 0 0; font-family: -apple-system, system-ui, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 24px; font-weight: 600; line-height: 1.25; color: #777; overflow-wrap: anywhere; }
 .hcdp-mirror-fade, .hcdp-mirror-overview > .hcdp-ai-summary { animation: hcdp-mirror-fade 240ms ease-out both; }
 @keyframes hcdp-mirror-fade { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .hcdp-mirror-fade, .hcdp-mirror-overview > .hcdp-ai-summary { animation: none; } }

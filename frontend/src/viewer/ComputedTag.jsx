@@ -11,7 +11,7 @@ export default function ComputedTag({ label = 'computed', how, className, testid
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${label}: ${how}`} data-testid={testid}>
+        <button type="button" className="shrink-0 whitespace-nowrap rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${label}: ${how}`} data-testid={testid}>
           <Badge variant="muted" className={cn('cursor-help px-1.5 py-0 text-[12px] font-normal', className)}>{label}</Badge>
         </button>
       </TooltipTrigger>

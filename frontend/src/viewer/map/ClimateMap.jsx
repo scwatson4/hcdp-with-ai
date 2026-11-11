@@ -8,7 +8,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { CircleMarker, GeoJSON, MapContainer, TileLayer, ScaleControl, Tooltip, useMap, useMapEvents } from 'react-leaflet'
-import { DomEvent } from 'leaflet'
+import L, { DomEvent } from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { EXTENT_BOUNDS, extentView } from './viewerModel'
 import { BASEMAPS, DEFAULT_BASEMAP, basemapFor } from './basemaps'
@@ -147,9 +147,21 @@ function DataPane({ children }) {
   return ready ? children : null
 }
 
+/** OS32 A (11 Nov 2026): the server's picture of the map over the grid's bounds, until the exact layer has drawn. */
+function PreviewOverlay({ preview, opacity }) {
+  const map = useMap()
+  useEffect(() => {
+    const layer = L.imageOverlay(preview.url, preview.bounds, { opacity, pane: DATA_PANE, interactive: false, className: 'hcdp-map-preview' })
+    layer.addTo(map)
+    return () => { try { map.removeLayer(layer) } catch { /* map gone */ } }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, preview])
+  return null
+}
+
 /** react-leaflet has no GeoRasterLayer: add and remove it by hand. Parsing
  *  is done already, so a new ramp or scale only rebuilds the layer. */
-function GeoRasterLeafletLayer({ georaster, colorFn, opacity }) {
+function GeoRasterLeafletLayer({ georaster, colorFn, opacity, onDrawn = null }) {
   const map = useMap()
   const layerRef = useRef(null)
 
@@ -174,6 +186,13 @@ function GeoRasterLeafletLayer({ georaster, colorFn, opacity }) {
       // re-serve the previous layer's tiles. clearCache() gives this layer
       // its own cache.
       layer.clearCache?.()
+      // OS32 A: the preview picture stays until the exact layer has drawn its first tiles
+      // (or four seconds after it was added, whichever comes first)
+      if (onDrawn) {
+        const done = () => { if (alive) onDrawn() }
+        if (typeof layer.once === 'function') layer.once('load', done)
+        window.setTimeout(done, typeof layer.once === 'function' ? 4000 : 0)
+      }
       layer.addTo(map)
       layerRef.current = layer
     })()
@@ -296,7 +315,7 @@ function LongPress({ onSelectPoint, ms = 450 }) {
 }
 
 function ClimateMap({
-  extent, view = null, onViewChange = null, georaster = null, colorFn = null,
+  extent, view = null, onViewChange = null, georaster = null, colorFn = null, preview = null, onPreviewGone = null,
   basemap = DEFAULT_BASEMAP, opacity = 0.75, layers = [],
   stations = null, selected = null, onSelectStation = null, onSelectPoint = null, formatValue = String,
   onHover = null, onPick = null, syncBus = null, leader = false,
@@ -319,7 +338,8 @@ function ClimateMap({
         attribution={base.attribution} className={base.photo ? 'basemap-photo' : undefined}
       />
       <DataPane>
-        <GeoRasterLeafletLayer georaster={georaster} colorFn={colorFn} opacity={opacity} />
+        {preview && <PreviewOverlay preview={preview} opacity={opacity} />}
+        <GeoRasterLeafletLayer georaster={georaster} colorFn={colorFn} opacity={opacity} onDrawn={onPreviewGone} />
         {layers.includes('outline') && (
           <GeoJSON data={ISLAND_GEOJSON} pane={DATA_PANE} interactive={false} style={OUTLINE_STYLE} data-testid="island-outlines" />
         )}

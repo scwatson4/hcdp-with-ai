@@ -134,3 +134,35 @@ def _all_nodata(tmp_path):
     with rasterio.open(p, "w", driver="GTiff", width=10, height=10, count=1, dtype="float32", crs="EPSG:4326", transform=from_origin(-160, 22, 0.01, 0.01), nodata=-9999) as d:
         d.write(np.full((1, 10, 10), -9999, dtype="float32"))
     return p
+
+
+def test_render_preview_uses_the_viewers_range_and_is_transparent_off_the_data(tmp_path):
+    """OS32 A (11 Nov 2026): the viewer's first picture, in its own legend range, with the grid's bounds."""
+    from mapimage import grid_bounds, render_preview
+    p = _grid(tmp_path)
+    im = Image.open(io.BytesIO(render_preview(p, "viridis_r", 200, 0, 300)))
+    assert im.format == "WEBP" and im.size == (200, 100)
+    a = np.array(im.convert("RGBA"))
+    assert a[5, 5, 3] == 0 and a[50, 100, 3] == 255
+    low = np.array(Image.open(io.BytesIO(render_preview(p, "viridis_r", 200, 0, 3000))).convert("RGB"))
+    assert not np.array_equal(low[60, 100], a[60, 100, :3])        # a different legend range paints differently
+    assert grid_bounds(p) == pytest.approx((21.0, -160.0, 22.0, -158.0))
+    with pytest.raises(ValueError):
+        render_preview(_all_nodata(tmp_path), "viridis", 200, 0, 1)
+
+
+def test_preview_endpoint_says_where_the_picture_goes(tmp_path, monkeypatch):
+    import app as appmod
+    from fastapi.testclient import TestClient
+    p = _grid(tmp_path)
+
+    async def fake_fetch(dataset, period, date, extent):
+        return p
+    monkeypatch.setattr(appmod, "fetch_raster", fake_fetch)
+    monkeypatch.setattr(appmod, "CACHE_DIR", tmp_path / "cache")
+    c = TestClient(appmod.app)
+    r = c.get("/api/preview.webp", params={"dataset": "rainfall", "period": "month", "date": "2026-09", "extent": "statewide", "ramp": "viridis_r", "vmin": 0, "vmax": 650})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert r.headers["x-map-bounds"] == "21.00000,-160.00000,22.00000,-158.00000"
+    assert c.get("/api/preview.webp", params={"dataset": "rainfall", "period": "month", "date": "2026-09", "vmin": 5, "vmax": 1}).status_code == 400
+    assert c.get("/api/preview.webp", params={"dataset": "rainfall", "period": "month", "date": "2026-09", "ramp": "nope", "vmin": 0, "vmax": 1}).status_code == 400

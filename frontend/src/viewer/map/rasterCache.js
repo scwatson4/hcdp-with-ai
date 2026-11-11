@@ -64,6 +64,9 @@ export function clearRasterCache() { cache.clear(); inflight.clear() }
 export async function loadRaster(url, { signal } = {}) {
   const hit = cachedRaster(url)
   if (hit) return hit
+  // OS32 A (11 Nov 2026): the parser downloads alongside the data, not after it (on a slow phone this saved seconds)
+  const parser = import('georaster')
+  parser.catch(() => {})
   let resp
   try {
     resp = await fetch(url, { signal })
@@ -82,7 +85,7 @@ export async function loadRaster(url, { signal } = {}) {
   }
   if (signal?.aborted) throw abortError()
   const bytes = buf.byteLength // georaster may hand the buffer to a worker
-  const { default: parseGeoraster } = await import('georaster')
+  const { default: parseGeoraster } = await parser
   const georaster = await parseGeoraster(buf)
   const entry = { georaster, empty: !hasData(georaster), bytes }
   remember(url, entry)

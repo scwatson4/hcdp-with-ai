@@ -25,6 +25,7 @@ import {
 import { TooltipProvider } from '../components/ui/tooltip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useRaster } from './map/rasterCache'
+import { prefetchLayerLibrary, previewRequestUrl, usePreview } from './map/preview'
 import { getDateRange, getDateRangeSoon, useDateRange } from './map/dateRanges'
 import { AnalyzeWithAI, ColourFields, Controls, CompareControl, DatasetField, DatePicker, LayerControls, PeriodUnitsFields, PlaceField, ScaleControls, ShareActions } from './map/Controls'
 import BottomSheet from '../components/BottomSheet'
@@ -154,6 +155,8 @@ function Viewer({ v }) {
   // The phone sheet's open tab (a station or pin in the address opens on its record).
   const [tab, setTab] = useState(() => (v.opts.station || v.opts.pin ? 'stations' : 'dataset'))
   const raster = useRaster(rasterRequestUrl(v))
+  // OS32 A: the map layer library downloads alongside the data, not after the parse
+  useEffect(() => { if (raster.status === 'loading') prefetchLayerLibrary() }, [raster.status])
   const compareDate = compareDateFor(v)
   const compareRaster = useRaster(compareDate ? rasterRequestUrl({ ...v, date: compareDate }) : null)
 
@@ -581,9 +584,18 @@ const MapPane = memo(function MapPane({
     if (georaster && valueAtLatLng(georaster, p.lat, p.lng) == null) return
     onSelectPoint?.(p)
   }, [georaster, onSelectPoint])
+  // OS32 A (11 Nov 2026): while the GeoTIFF is on its way, the server's picture of the same map in the same ramp and
+  // range; it stays until the exact layer has drawn. Meanwhile the loading pill steps aside and a tap says "Loading values…".
+  const [drawnUrl, setDrawnUrl] = useState(null)
+  const waited = useRef(null)   // the raster this pane had to wait for (a map already in memory needs no preview)
+  if (raster.status === 'loading') waited.current = raster.url
+  const previewWanted = raster.status === 'loading' || (ready && waited.current === raster.url && drawnUrl !== raster.url)
+  const preview = usePreview(previewRequestUrl({ ...v, date }, rampNameFor(v), domain, { reverse, log }), previewWanted)
+  const previewShown = Boolean(preview) && previewWanted
+  const onPreviewGone = useCallback(() => setDrawnUrl(raster.url), [raster.url])
   const point = hover || pick
   const value = point && ready ? valueAtLatLng(raster.georaster, point.lat, point.lng) : null
-  const readout = point && ready ? (value == null ? 'no data here' : formatValue(value, v.dataset, v.opts)) : null
+  const readout = point && ready ? (value == null ? 'no data here' : formatValue(value, v.dataset, v.opts)) : (pick && previewShown ? 'Loading values…' : null)
   const tick = value != null ? rampPosition(value, domain.min, domain.max, log) : null
   const shown = { ...v, date }
   const title = describeViewer(shown)
@@ -596,7 +608,7 @@ const MapPane = memo(function MapPane({
       <Suspense fallback={<div className="absolute inset-0 animate-pulse bg-muted" data-testid="map-skeleton" />}>
         <ClimateMap
           extent={v.extent} view={v.opts.view || null} onViewChange={onViewChange}
-          georaster={ready ? raster.georaster : null} colorFn={colorFn}
+          georaster={ready ? raster.georaster : null} colorFn={colorFn} preview={previewShown ? preview : null} onPreviewGone={onPreviewGone}
           basemap={v.opts.basemap || DEFAULT_BASEMAP} opacity={opacity} layers={layers}
           stations={stations} selected={selected} onSelectStation={onSelectStation} onSelectPoint={onSelectPoint ? selectPoint : null}
           formatValue={(val) => formatValue(val, v.dataset, v.opts)}
@@ -626,7 +638,8 @@ const MapPane = memo(function MapPane({
       {showLegend && <Legend header={legend.header} labels={legend.labels} ramp={ramp} reverse={reverse} tick={tick} layout={phone ? 'strip' : 'vertical'} />}
       {showCompass && !phone && <Compass />}
       <ValueReadout text={readout} phone={phone} />
-      <MapStatus v={shown} raster={raster} dateRange={dateRange} />
+      {!(previewShown && raster.status === 'loading') && <MapStatus v={shown} raster={raster} dateRange={dateRange} />}
+      {previewShown && raster.status === 'loading' && <span className="sr-only" role="status" data-testid="map-preview-status">A preview of the map is shown while the exact map loads.</span>}
     </div>
   )
 })

@@ -19,6 +19,7 @@ Endpoints
   GET  /api/dates             available date range for a dataset (proxy, memory cache)
   GET  /api/freshness         how old the newest statewide Hawaiʻi Mesonet reading is (10 min cache; OS6, 11 Nov 2026)
   GET  /api/map.png|webp      a map rendered with a viewer ramp (landing backdrops)
+  GET  /api/preview.webp      the viewer's first picture of a map, in its ramp and legend range, with X-Map-Bounds (OS32 A, 11 Nov 2026)
   GET  /api/backdrops         the landing page's backdrop maps
   GET  /api/climate-stations  HCDP's hawaii_climate_primary stations (24 h cache, memory + disk)
   GET  /api/station-values    one day's/month's station values joined with metadata (1 h cache)
@@ -72,7 +73,7 @@ from navigator import (DATASETS, EXTENTS, HAWAII_BOX, STATEWIDE_ONLY, STATION_DA
 from rasters import reencode_geotiff  # noqa: E402
 from ratelimit import RateLimiter  # noqa: E402
 import slack_notify  # noqa: E402
-from mapimage import default_ramp, known_ramp, render_og, render_png  # noqa: E402
+from mapimage import default_ramp, grid_bounds, known_ramp, render_og, render_png, render_preview  # noqa: E402
 from stations import (FILLS, METADATA_QUERY, SKN_RE, dense_points, fetch_cell_series, fetch_series, fetch_station_rows, join_values,  # noqa: E402
                       metadata_to_stations, norm_skn, props_query, steps_between, values_query)
 from viewer_meta import ISLAND_BOUNDS, UNITS, legend_for  # noqa: E402
@@ -370,6 +371,32 @@ async def api_map_png(dataset: str, period: str, date: str, extent: str = "state
             raise HTTPException(404, "no data in that map") from None
         tmp = out.with_name(f"{out.stem}.{uuid.uuid4().hex}.part"); tmp.write_bytes(data); tmp.replace(out)
     return FileResponse(out, media_type=f"image/{fmt}", headers={"Cache-Control": f"public, max-age={3600 if _is_recent(period, date) else 86400 * 30}"})
+
+
+@app.get("/api/preview.webp")
+async def api_preview(dataset: str, period: str, date: str, extent: str = "statewide", ramp: str = "", vmin: float = Query(...), vmax: float = Query(...),
+                      reverse: int = 0, log: int = 0, w: int = 640):
+    """The viewer's preview picture (OS32 A, 11 Nov 2026): the map in the viewer's ramp and legend range, transparent off
+    the data, as WebP; `X-Map-Bounds: south,west,north,east` says where it goes on the map."""
+    ramp = ramp or DEFAULT_RAMP.get(dataset, "viridis_r")
+    if not known_ramp(ramp):
+        raise HTTPException(400, "unknown ramp (the names are those of viewer/map/ramps.js NAMED_RAMPS)")
+    if not (vmax > vmin) or not all(map(lambda x: abs(x) < 1e7, (vmin, vmax))):
+        raise HTTPException(400, "vmin must be below vmax")
+    w = max(64, min(int(w), 1200))
+    path = await fetch_raster(dataset, period, date, extent)
+    png_dir = CACHE_DIR / "png"; png_dir.mkdir(parents=True, exist_ok=True)
+    tag = hashlib.sha1(f"{ramp}|{vmin:g}|{vmax:g}|{int(bool(reverse))}|{int(bool(log))}|{w}".encode()).hexdigest()[:12]
+    out = png_dir / f"{path.stem}_preview_{tag}.webp"
+    if not out.exists():
+        try:
+            data = await run_in_threadpool(render_preview, path, ramp, w, vmin, vmax, bool(reverse), bool(log))
+        except ValueError:
+            raise HTTPException(404, "no data in that map") from None
+        tmp = out.with_name(f"{out.stem}.{uuid.uuid4().hex}.part"); tmp.write_bytes(data); tmp.replace(out)
+    south, west, north, east = await run_in_threadpool(grid_bounds, path)
+    return FileResponse(out, media_type="image/webp", headers={"Cache-Control": f"public, max-age={3600 if _is_recent(period, date) else 86400 * 30}",
+                                                             "X-Map-Bounds": f"{south:.5f},{west:.5f},{north:.5f},{east:.5f}"})
 
 
 @app.get("/api/map.webp")

@@ -121,6 +121,28 @@ def render_png(tif: Path, ramp: str = "viridis", width: int = 1200, lo_pct: floa
     return _encode(img, fmt)
 
 
+def grid_bounds(tif: Path) -> tuple[float, float, float, float]:
+    """(south, west, north, east) of a GeoTIFF in degrees (HCDP's grids are EPSG:4326)."""
+    import rasterio
+    with rasterio.open(tif) as src:
+        b = src.bounds
+    return float(b.bottom), float(b.left), float(b.top), float(b.right)
+
+
+def render_preview(tif: Path, ramp: str, width: int, vmin: float, vmax: float, reverse: bool = False, log: bool = False) -> bytes:
+    """The viewer's first picture of a map (OS32 A, 11 Nov 2026): the grid in the viewer's own ramp and legend range,
+    transparent where there is no data, small (a few tens of KB), shown over the grid's bounds until the exact layer
+    is parsed in the browser."""
+    a, mask = _read_grid(tif)
+    if not mask.any():
+        raise ValueError("grid has no data")
+    img = _colourise(a, mask, ramp, vmin, vmax, None, reverse=reverse, log=log)
+    width = max(64, min(int(width), 1200))
+    h0, w0 = mask.shape
+    img = img.resize((width, max(1, round(h0 * width / w0))), Image.NEAREST if width >= w0 else Image.LANCZOS)
+    return _encode(img, "webp")
+
+
 # ----- link previews ------------------------------------------------------------
 def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     """DejaVu Sans (fonts-dejavu-core in the image) with PIL's built-in font as the fallback."""

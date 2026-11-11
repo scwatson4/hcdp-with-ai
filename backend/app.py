@@ -70,6 +70,7 @@ from navigator import (DATASETS, EXTENTS, HAWAII_BOX, STATEWIDE_ONLY, STATION_DA
                        describe_view, load_catalog, parse_viewer_path)
 from rasters import reencode_geotiff  # noqa: E402
 from ratelimit import RateLimiter  # noqa: E402
+import slack_notify  # noqa: E402
 from mapimage import default_ramp, known_ramp, render_og, render_png  # noqa: E402
 from stations import (FILLS, METADATA_QUERY, SKN_RE, dense_points, fetch_cell_series, fetch_series, fetch_station_rows, join_values,  # noqa: E402
                       metadata_to_stations, norm_skn, props_query, steps_between, values_query)
@@ -136,6 +137,8 @@ try:
 except Exception as _e:  # noqa: BLE001 - an unwritable path: the endpoints answer 503 instead of taking the site down
     app.state.feedback = None
     app.state.feedback_error = type(_e).__name__
+# Slack notices for the website's own feedback (11 Nov 2026): the tool's channel, from SLACK_WEBHOOK_URL (unset = log only).
+app.state.slack = slack_notify.Notifier()
 app.state.climate_stations = None      # (fetched_at, [station, …]) — HCDP's climate station list
 app.state.stations_index = None        # (that list, {skn: station})
 app.state.stations_lock = asyncio.Lock()
@@ -1109,6 +1112,16 @@ class ChoseBody(BaseModel):
     path: str = Field(min_length=1, max_length=1000)
 
 
+def _slack(request: Request, make) -> None:
+    """A Slack notice for a stored feedback item; queued, so it never fails or slows the request."""
+    try:
+        notifier = getattr(request.app.state, "slack", None)
+        if notifier is not None:
+            notifier.notify(make())
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _feedback_store(request: Request) -> FeedbackStore:
     store = getattr(request.app.state, "feedback", None)
     if store is None:
@@ -1144,6 +1157,7 @@ async def api_wrong_page(body: WrongPageBody, request: Request):
     wanted = {"title": (w.title or "").strip()[:200] or None, "url": url or None, "text": text or None}
     store = _feedback_store(request)
     fid = await run_in_threadpool(store.record, body.ask.strip(), body.reply.strip(), body.destination.strip(), (body.overview_id or "").strip() or None, wanted)
+    _slack(request, lambda: slack_notify.wrong_page_message(body.ask.strip(), body.destination.strip(), wanted))
     return JSONResponse({"id": fid}, headers={"Cache-Control": "no-store"})
 
 
@@ -1264,6 +1278,7 @@ async def api_feedback(body: FeedbackBody, request: Request):
             "overview_id": (body.overview_id or "").strip() or None, "wanted": wanted, "text": text or None, "reviewer_name": body.reviewer_name.strip() or None}
     store = _feedback_store(request)
     fid = await run_in_threadpool(store.add, item)
+    _slack(request, lambda: slack_notify.feedback_message(item))
     return JSONResponse({"id": fid}, headers={"Cache-Control": "no-store"})
 
 

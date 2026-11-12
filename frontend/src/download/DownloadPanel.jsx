@@ -8,7 +8,7 @@ import { prefersReducedMotion } from '../assistant/AssistantProvider'
 import { isEmail } from '../pages/content/ExportForm'
 import { PlanStageLine } from './AccessDataLine'
 import DownloadChecklist from './DownloadChecklist'
-import { estimateFor, fetchPlan, formatBytes, pickedIds, planWithStages, prepareBody, preparePackage, saveBlob } from './planApi'
+import { estimateFor, formatBytes, pickedIds, planWithStages, prepareBody, preparePackage, saveBlob } from './planApi'
 
 // The body of the AI-prepared download, shared by the drawer (DownloadDrawer) and the /download page (DownloadPage):
 // loads the plan for an ask (or takes one already made), keeps the picks, shows the checklist, the live totals, the HCDP
@@ -83,7 +83,7 @@ export default function DownloadPanel({ ask, hints = {}, context = {}, initialPi
     setStatus('replanning'); setError(null)
     try {
       const previous = plan.items.filter((i) => i.group === 'grid' || i.group === 'station')
-      const next = await fetchPlan({ ask: plan.ask, hints, context, extra, previous })
+      const next = await planWithStages({ ask: plan.ask, hints, context, extra, previous }, setStage, stageOpts())
       setPlan(next)
       setPicked((s) => {
         const ids = new Set(next.items.map((i) => i.id))
@@ -155,7 +155,7 @@ export default function DownloadPanel({ ask, hints = {}, context = {}, initialPi
         <>
           <ConfirmRequest reading={plan.reading || ''} busy={status === 'confirming'} onSubmit={confirm} />
           {status === 'confirming' && <PlanStageLine stage={stage} testid="download-confirming" />}
-          <DownloadChecklist plan={plan} picked={picked} onToggle={toggle} onSomethingElse={somethingElse} replanning={status === 'replanning'} />
+          <DownloadChecklist plan={plan} picked={picked} onToggle={toggle} onSomethingElse={somethingElse} replanning={status === 'replanning'} stage={stage} />
           {error && status === 'ready' && <p className="text-xs text-destructive" data-testid="download-replan-error">{error}</p>}
 
           <div className="rounded-md bg-inset px-3 py-2 text-sm" data-testid="download-totals">

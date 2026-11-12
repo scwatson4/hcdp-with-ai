@@ -3,7 +3,7 @@ import { Check, CircleDashed, ExternalLink as ExternalIcon, Plus, TriangleAlert 
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { prefersReducedMotion } from '../assistant/AssistantProvider'
-import { formatBytes } from './planApi'
+import { STAGE_TEXT, formatBytes } from './planApi'
 
 // The AI-prepared download's checklist (gallery D2 A + D4 A, 13 Oct), shared by the drawer and the /download page (the
 // planner's plain-English reading sits above it, in the panel's box the visitor can edit, since 12 Nov): the items grouped by kind — gridded maps · station data · from the storm
@@ -99,7 +99,7 @@ function SomethingElse({ onAdd, busy }) {
   )
 }
 
-export default function DownloadChecklist({ plan, picked, onToggle, onSomethingElse, replanning = false, className }) {
+export default function DownloadChecklist({ plan, picked, onToggle, onSomethingElse, replanning = false, stage = 'determining', className }) {
   const items = plan?.items || []
   const groups = (plan?.groups || []).filter((g) => items.some((i) => i.group === g.id))
   // the rows resolve in the order they are shown (group by group), not in the plan's order
@@ -123,8 +123,9 @@ export default function DownloadChecklist({ plan, picked, onToggle, onSomethingE
       )}
       <SomethingElse onAdd={onSomethingElse} busy={replanning} />
       {replanning && (
-        <p className="flex items-center gap-2 text-sm text-subtle" role="status" data-testid="download-replanning">
-          <span className="hcdp-comet-ring hcdp-comet-ring-sm" aria-hidden="true" />Re-planning with your wish and checking HCDP's files…
+        // the same two lines as everywhere a plan is made (the owner, 12 Nov 2026)
+        <p className="flex items-center gap-2 text-sm text-subtle" role="status" data-testid="download-replanning" data-stage={stage}>
+          <span className="hcdp-comet-ring hcdp-comet-ring-sm" aria-hidden="true" />{STAGE_TEXT[stage] || STAGE_TEXT.determining}
         </p>
       )}
     </div>

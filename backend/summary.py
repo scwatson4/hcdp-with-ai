@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import os
 import re
 
-from llm import APP_OVERVIEW_SYSTEM, FOLLOWUPS_SYSTEM, PAGE_OVERVIEW_SYSTEM, SUMMARY_SYSTEM
+from llm import APP_OVERVIEW_SYSTEM, FOLLOWUPS_SYSTEM, PAGE_OVERVIEW_SYSTEM, SUMMARY_SYSTEM, VIEWER_OVERVIEW_SYSTEM
 from navigator import describe_view, parse_viewer_path, valid_internal_path
 
 MAX_WORDS = 60
@@ -28,6 +29,11 @@ PAGE_EXCERPT_CHARS = 1500
 EMPTY = {"summary": "", "chunks": [], "cites": [], "more": [], "more_cites": [], "sources": [], "followups": []}
 # Intents whose answer never gets a summary: the scope guard's reply and the hand-off to the AI interface.
 NO_SUMMARY_INTENTS = {"off_topic", "analysis"}
+# FB4 (12 Nov 2026): /api/summary with this intent writes a viewer map's own overview (the click on "AI Overview").
+VIEWER_INTENT = "viewer"
+# The visitor clicked and watches "Writing an overview…": more time than an answer's overview (SUMMARY_TIMEOUT, 6 s), which
+# the live route overran on 12 Nov (6.3 s, a timeout).
+VIEWER_TIMEOUT = float(os.environ.get("VIEWER_SUMMARY_TIMEOUT", "20"))
 
 # What kind of page the destination is, told to the model so "what to do next" fits it.
 PAGE_HINTS = {
@@ -225,6 +231,15 @@ class Summarizer:
         sources = self.nav.sources_for(path)
         _, grounding = self.describe_destination(path)
         numbered = "\n".join(f"{i}. {s['title']}" for i, s in enumerate(sources, 1)) or "(none)"
+        if (intent or "") == VIEWER_INTENT:
+            # FB4: a viewer map's own overview, asked for by a click on "AI Overview" (no ask, no reply); only for a map
+            if not parse_viewer_path(path):
+                return empty_summary()
+            raw = self.llm.complete(VIEWER_OVERVIEW_SYSTEM, "\n".join([grounding, f"Sources (cite by number):\n{numbered}"]), timeout=VIEWER_TIMEOUT)
+            if not isinstance(raw, dict):
+                return empty_summary()
+            out = self._shape({**raw, "followups": []}, sources)
+            return out or empty_summary()
         user = "\n".join([f"Visitor's ask: {(message or '').strip()[:500]}", f"Navigator's reply: {(reply or '').strip()[:600]}", grounding, f"Sources (cite by number):\n{numbered}"])
         raw = self.llm.complete(SUMMARY_SYSTEM, user)
         if not isinstance(raw, dict):

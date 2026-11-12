@@ -27,20 +27,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useRaster } from './map/rasterCache'
 import { prefetchLayerLibrary, previewRequestUrl, usePreview } from './map/preview'
 import { getDateRange, getDateRangeSoon, useDateRange } from './map/dateRanges'
-import { AnalyzeWithAI, ColourFields, Controls, CompareControl, DatasetField, DatePicker, LayerControls, PeriodUnitsFields, PlaceField, ScaleControls, ShareActions } from './map/Controls'
+import { ColourFields, Controls, CompareControl, DatasetField, DatePicker, LayerControls, PeriodUnitsFields, PlaceField, ScaleControls, ShareActions } from './map/Controls'
 import BottomSheet from '../components/BottomSheet'
 import { useNarrowScreen } from './useMediaQuery'
 import { Compass, CornerStack, ExperimentalBadge, IGNITION_CAUTION, Legend, MapPill, TitleCard, ValueReadout } from './map/MapFurniture'
 import { GrammarError, MapStatus } from './map/ErrorStates'
 import Launcher from './map/Launcher'
-import { useViewFollowups } from '../assistant/useViewFollowups'
-import { useAssistantOptional } from '../assistant/AssistantProvider'
-import { ASK_SHEET, openAskSheetFromTap } from '../assistant/askSheetState'
 import { liveState, useOverlayHistory } from '../components/overlayHistory'
 import { useClaimShell } from '../components/shellMode'
 import { OriginalVersionLink } from '../components/OriginalLink'
 import Toast, { useToast } from '../components/Toast'
-import MiniAsk from '../assistant/MiniAsk'
+import { ViewerAIRow } from './ViewerAI'
 import { VISUALIZE_LABEL } from '../site/visualize'
 
 const ClimateMap = lazy(() => import('./map/ClimateMap'))
@@ -126,8 +123,7 @@ function Viewer({ v }) {
   const routeState = useRef(null)
   routeState.current = useLocation().state
   const seq = useRef(0)
-  // N4 A (13 Oct): a rail change (dataset, period, date, extent) refreshes the docked bar's follow-up asks for the new view.
-  useViewFollowups(v)
+  // FB4 (12 Nov 2026): the viewer has no Ask AI box, so the rail no longer asks for follow-ups (N4 A) on each change.
 
   // The view the last write in this task produced, before React has rendered
   // it: a second write in the same task (two limiter flushes, two toggles)
@@ -257,18 +253,13 @@ function Viewer({ v }) {
   // M1 C (14 Oct): the phone viewer holds the shell in 'phone-map' (no docked bar, no footer, the page never scrolls).
   useClaimShell('phone-map', narrow)
   const controlsSheet = useOverlayHistory(CONTROLS_SHEET)
-  const askSheet = useOverlayHistory(ASK_SHEET)
   const { toast, show: showToast } = useToast()
-  const assistant = useAssistantOptional()
   // QB-T3 B (14 Oct): on wide screens a ⛶ on the map enters a full-screen map (the shell's header and docked bar give
   // way, the map fills the viewport) with its own history entry; Esc, the ✕ in the same place, or Back exits. The
-  // assistant is the mini Ask AI box at the bottom-left, folding into an Ask AI pill.
+  // FB4 (12 Nov 2026): no Ask AI box there any more (the mini box is gone); the row above the map stays.
   const fullMap = useOverlayHistory(FULL_MAP, { sameAddress: sameMapIgnoringCamera })
   const fullOn = fullMap.isOpen && !narrow
   useClaimShell('map-full', fullOn)
-  const [miniFolded, setMiniFolded] = useState(false)
-  const [miniHeight, setMiniHeight] = useState(0)   // the mini box grows with the conversation it shows (18 Oct)
-  useEffect(() => { if (!fullOn) setMiniFolded(false) }, [fullOn])
   useEffect(() => {
     if (!fullOn) return undefined
     const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) fullMap.close() }
@@ -395,11 +386,12 @@ function Viewer({ v }) {
   // docked bar, measured by App.jsx into --hcdp-sticky-h) less the page's 1 rem of padding above and below,
   // never under 480 px, and the map column is sticky so the rail scrolls under it; on phones (M1 C) the map
   // fills the screen under the header — two maps of a comparison share it, one above the other.
-  const single = narrow || fullOn ? 'h-full' : 'h-[68vh] min-h-[360px] sm:h-[min(72vh,640px)] lg:h-[calc(100dvh-var(--hcdp-sticky-h,10.5rem)-2rem)] lg:min-h-[480px]'
-  const half = narrow || fullOn ? 'min-h-0' : 'h-[48vh] min-h-[300px] sm:h-[min(72vh,640px)] lg:h-[calc(100dvh-var(--hcdp-sticky-h,10.5rem)-2rem)] lg:min-h-[480px]'
+  // FB4: on desktop the map fills what the AI row above it leaves of the column (lg:h-full).
+  const single = narrow || fullOn ? 'h-full' : 'h-[68vh] min-h-[360px] sm:h-[min(72vh,640px)] lg:h-full lg:min-h-[420px]'
+  const half = narrow || fullOn ? 'min-h-0' : 'h-[48vh] min-h-[300px] sm:h-[min(72vh,640px)] lg:h-full lg:min-h-[420px]'
   const fullProps = narrow ? {} : { onFull: toggleFull, full: fullOn }
   const maps = compareDate ? (
-    <div className={cn('grid', narrow ? 'h-full grid-rows-2 gap-1' : fullOn ? 'h-full grid-cols-2 gap-1' : 'grid-cols-1 gap-3 sm:grid-cols-2')} data-testid="compare-view">
+    <div className={cn('grid', narrow ? 'h-full grid-rows-2 gap-1' : fullOn ? 'h-full grid-cols-2 gap-1' : 'grid-cols-1 gap-3 sm:grid-cols-2 lg:h-full')} data-testid="compare-view">
       <div className={half}>{pane(v.date, raster, colorFn, { onViewChange, leader: true, showLegend: false, top: true, ...fullProps, ...stationProps(stationValues) })}</div>
       <div className={half}>{pane(compareDate, compareRaster, compareColorFn, { showCompass: false, second: true, ...stationProps(compareStationValues) })}</div>
     </div>
@@ -418,7 +410,6 @@ function Viewer({ v }) {
             <DatasetField v={v} onChange={onDataset} />
             <PeriodUnitsFields v={v} onPeriod={onPeriod} onUnits={onUnits} />
             <PlaceField v={v} onChange={onExtent} />
-            <div className="col-span-2"><AnalyzeWithAI v={v} path={sharePath} /></div>
             <div className="col-span-2"><ShareActions path={sharePath} title={title} onCopied={copied} /></div>
             {/* M1 C: "Original HCDP version" and the viewer's own words live here on a phone */}
             <div className="col-span-2"><OriginalVersionLink row /></div>
@@ -465,10 +456,6 @@ function Viewer({ v }) {
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') { try { await navigator.share({ title, url }) } catch { /* dismissed */ } return }
       try { await navigator.clipboard.writeText(url); showToast('Link copied') } catch { openControls('dataset') }   // refused: the sheet's Copy link has the manual field
     }
-    const askFrom = (e) => {
-      const r = e?.currentTarget?.getBoundingClientRect?.()
-      openAskSheetFromTap(askSheet.open, { focus: false, from: r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null })
-    }
     return (
       <TooltipProvider delayDuration={300}>
         {/* M1 C (14 Oct): a full-screen map like a maps app — the map fills the screen under the header and the page never
@@ -478,8 +465,12 @@ function Viewer({ v }) {
             legend is a strip and the zoom control sits bottom-right, clear of the chips; Copy link confirms in a toast.
             18 Oct: no AI overview over the map any more — an answer's overview is in the Ask AI sheet, with the conversation. */}
         <div className="fixed inset-x-0 bottom-0 z-30 overflow-hidden bg-inset" style={{ top: 'var(--hcdp-sticky-h, 3rem)', '--hcdp-fab-clear': 'calc(68px + env(safe-area-inset-bottom, 0px))' }} data-testid="viewer" data-layout="phone-map">
-          <section className="absolute inset-0" aria-label="Map">{maps}</section>
-          <ReadingChips v={v} onOpen={openControls} />
+          {/* FB4: the AI row is a strip above the map (the overview opens over the map's top, under the strip) */}
+          <div className="absolute inset-x-0 top-0 z-[1003] max-h-[70%] overflow-y-auto border-b border-border bg-card px-3 py-1" data-testid="viewer-ai-strip">
+            <ViewerAIRow path={sharePath} phone />
+          </div>
+          <section className="absolute inset-x-0 bottom-0" style={{ top: 'var(--hcdp-ai-strip, 53px)' }} aria-label="Map">{maps}</section>
+          <ReadingChips v={v} onOpen={openControls} top="var(--hcdp-ai-strip, 53px)" />
           <div role="toolbar" aria-label="Map tools" data-testid="viewer-fab" className="absolute inset-x-3 z-[1002] flex items-center gap-2" style={{ bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))' }}>
             <button type="button" onClick={() => openControls()} aria-expanded={controlsSheet.isOpen} data-testid="fab-controls"
               className="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-[#1b1b1b] px-4 text-[15px] font-semibold text-white shadow-lg hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
@@ -488,11 +479,6 @@ function Viewer({ v }) {
             <button type="button" onClick={share} aria-label="Share this map" data-testid="fab-share"
               className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-border bg-card text-foreground shadow-lg hover:border-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Share2 className="h-5 w-5" aria-hidden="true" />
-            </button>
-            {/* pill-in-the-bar: the same "Ask AI" pill as the full-screen desktop map's, here the bar's third button */}
-            <button type="button" onClick={askFrom} data-testid="fab-ask"
-              className="hcdp-rainbow-border h-12 shrink-0 rounded-full px-5 text-[15px] font-semibold text-foreground shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              Ask AI
             </button>
           </div>
           <BottomSheet title={title} tabs={tabs} tab={tab} onTabChange={setTab} snap={snap} onSnapChange={setSnap} open={controlsSheet.isOpen} onClose={controlsSheet.close} ariaLabel="Map controls" />
@@ -526,7 +512,6 @@ function Viewer({ v }) {
                   layers={<LayerControls v={v} onBasemap={onBasemap} onOpacity={onOpacity} onOpacityPreview={setOpacityDraft} onLayerToggle={onLayerToggle} />}
                   extra={<CompareControl v={v} range={range} compareDate={compareDate} onChange={onCompare} />}
                 />
-                <AnalyzeWithAI v={v} path={sharePath} />
                 <ShareActions path={sharePath} title={title} />
                 {addressNote}
               </div>
@@ -552,10 +537,12 @@ function Viewer({ v }) {
         </aside>
         {/* Item 14: on desktop the map stays put under the sticky block while the rail scrolls. QB-T3 B: full screen, the
             column covers the viewport (the rail stays mounted underneath). */}
-        <section className={cn('min-w-0', fullOn ? 'fixed inset-0 z-[60] bg-inset' : 'lg:sticky lg:top-[calc(var(--hcdp-sticky-h,10.5rem)+1rem)]')} aria-label="Map" data-testid="map-column"
-          data-full={fullOn ? 'true' : undefined} style={fullOn ? { '--hcdp-mini-clear': miniFolded ? '68px' : `${Math.max(150, Math.round(miniHeight) + 24)}px` } : undefined}>
-          {maps}
-          {fullOn && assistant && <MiniAsk folded={miniFolded} onFold={() => setMiniFolded(true)} onUnfold={() => setMiniFolded(false)} onHeight={setMiniHeight} />}
+        {/* FB4 (12 Nov 2026): above the map, the AI Overview toggle and "Open in AI Data Analysis Tool" at the top right;
+            the column is the viewport's height on desktop, so an open overview shortens the map instead of covering it. */}
+        <section className={cn('flex min-w-0 flex-col gap-2', fullOn ? 'fixed inset-0 z-[60] bg-inset p-2' : 'lg:sticky lg:top-[calc(var(--hcdp-sticky-h,10.5rem)+1rem)] lg:h-[calc(100dvh-var(--hcdp-sticky-h,10.5rem)-2rem)] lg:min-h-[530px]')} aria-label="Map" data-testid="map-column"
+          data-full={fullOn ? 'true' : undefined}>
+          <ViewerAIRow path={sharePath} className={fullOn ? 'rounded-lg bg-card px-2' : undefined} />
+          <div className={cn('min-h-0 min-w-0', fullOn ? 'flex-1' : 'lg:flex-1')} data-testid="map-area">{maps}</div>
         </section>
         {/* The time series: a 20 rem column beside the map on wide screens, below it otherwise. */}
         {selection && <div className="min-w-0" data-testid="timeseries-dock">{panel('lg:max-h-[calc(100dvh-var(--hcdp-sticky-h,10.5rem)-2rem)] lg:overflow-y-auto')}</div>}
@@ -646,14 +633,14 @@ const MapPane = memo(function MapPane({
 
 /** M1 C: the phone viewer's reading chips — dataset · date · place, floating at the top of the map; a tap opens the
  *  Controls sheet where that is set (the date on the Date tab, the others on the Dataset tab). 44 px tall. */
-function ReadingChips({ v, onOpen }) {
+function ReadingChips({ v, onOpen, top = null }) {
   const chips = [
     { key: 'dataset', label: DATASETS[v.dataset]?.label || v.dataset, tab: 'dataset', what: 'dataset' },
     { key: 'date', label: shortDate(v.date), tab: 'date', what: 'date' },
     { key: 'place', label: EXTENTS[v.extent]?.label || v.extent, tab: 'dataset', what: 'place' },
   ]
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-[1001] flex gap-2 overflow-x-auto px-3 pb-1 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-testid="reading-chips">
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-[1001] flex gap-2 overflow-x-auto px-3 pb-1 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={top ? { top } : undefined} data-testid="reading-chips">
       {chips.map((c) => (
         <button key={c.key} type="button" onClick={() => onOpen(c.tab)} data-testid="reading-chip" data-chip={c.key} aria-label={`${c.label} — change the ${c.what}`}
           className="pointer-events-auto inline-flex h-11 shrink-0 items-center gap-1 rounded-full border border-black/10 bg-white/95 pl-4 pr-3 text-[14px] font-medium text-[#111] shadow-md backdrop-blur hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

@@ -2,17 +2,15 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { AssistantProvider, HOLD_MS, WAIT_HANDOFF } from './AssistantProvider'
-import AssistantPanel, { HANDOFF_NOTE, HANDOFF_SENTENCE } from './AssistantPanel'
+import { AssistantProvider, HOLD_MS } from './AssistantProvider'
+import AssistantPanel, { HANDOFF_SENTENCE } from './AssistantPanel'
 
-// T2 pick B: the hand-off moment, with fake timers.
+// OS65 (12 Nov 2026): the hand-off is one sentence with "Open here" as the link; no countdown.
 const HREF = 'https://ai.example.org/?ask=Compare%20September&from=website'
 const analysis = () => ({ ok: true, status: 200, json: () => Promise.resolve({ intent: 'analysis', reply: HANDOFF_SENTENCE, actions: [{ type: 'handoff', url: HREF }], alternatives: [] }) })
 
 const renderBar = (path = '/') => render(<MemoryRouter initialEntries={[path]}><AssistantProvider><AssistantPanel bar /></AssistantProvider></MemoryRouter>)
 
-// R6 C (13 Oct): the hand-off answer first shows "Opening the AI data analysis tool…" as the wait line for one hold
-// (HOLD_MS), then the card with the countdown; `ask` waits that hold out.
 const ask = async (question = 'Compare September 2026 rainfall on Kauaʻi with the 30-year normal') => {
   const input = screen.getByTestId('assistant-input')
   fireEvent.change(input, { target: { value: question } })
@@ -56,95 +54,62 @@ describe('the ask field', () => {
   })
 })
 
-describe('the hand-off moment (analysis replies)', () => {
-  it('first says "Opening the AI data analysis tool…" as the wait line for one hold, without the card', async () => {
+describe('the hand-off (analysis replies, OS65)', () => {
+  it('shows the card at once, with no wait line about opening the tool', async () => {
     renderBar()
     const input = screen.getByTestId('assistant-input')
     fireEvent.change(input, { target: { value: 'Compare September' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await act(async () => { await vi.advanceTimersByTimeAsync(30) })
-    expect(screen.getByTestId('landing-status')).toHaveTextContent(WAIT_HANDOFF)
-    expect(screen.queryByTestId('handoff-reply')).toBeNull()
-    await act(async () => { await vi.advanceTimersByTimeAsync(HOLD_MS) })
     expect(screen.queryByTestId('landing-working')).toBeNull()
     expect(screen.getByTestId('handoff-reply')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/Opening the AI data analysis tool/)
   })
 
-  it('says exactly the sentence with "here" as the external link, then the grey note and a countdown', async () => {
+  it('says exactly "This is better answered by our AI data analysis tool. Open here" with "Open here" the link', async () => {
     renderBar()
     await ask()
+    expect(HANDOFF_SENTENCE).toBe('This is better answered by our AI data analysis tool. Open here')
     const bubble = screen.getByTestId('handoff-reply')
-    expect(screen.getByTestId('handoff-sentence')).toHaveTextContent(HANDOFF_SENTENCE)
     expect(screen.getByTestId('handoff-sentence').textContent).toBe(HANDOFF_SENTENCE)
-    const link = within(bubble).getByRole('link', { name: 'here' })
+    const link = within(bubble).getByRole('link', { name: 'Open here' })
     expect(link).toHaveAttribute('href', HREF)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link.getAttribute('rel')).toMatch(/noopener/)
-    expect(bubble).toHaveTextContent(HANDOFF_NOTE)
-    expect(screen.getByTestId('handoff-countdown')).toHaveTextContent('Opening in 5 s · Stay here')
-    expect(screen.queryByText('Open the analysis AI')).toBeNull()
-    expect(window.open).not.toHaveBeenCalled()
+    expect(bubble.textContent.replace(' (opens in a new tab)', '')).toBe(HANDOFF_SENTENCE)
   })
 
-  it('counts down and opens the tab by itself after five seconds, once', async () => {
+  it('never counts down and never opens anything by itself', async () => {
     renderBar()
     await ask()
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-    expect(screen.getByTestId('handoff-countdown')).toHaveTextContent('Opening in 4 s')
-    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
-    expect(screen.getByTestId('handoff-countdown')).toHaveTextContent('Opening in 1 s')
+    await act(async () => { await vi.advanceTimersByTimeAsync(20000) })
     expect(window.open).not.toHaveBeenCalled()
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-    expect(window.open).toHaveBeenCalledTimes(1)
-    expect(window.open).toHaveBeenCalledWith(HREF, '_blank')
     expect(screen.queryByTestId('handoff-countdown')).toBeNull()
-    expect(screen.getByTestId('handoff-opened')).toHaveTextContent('Opened in a new tab')
-    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
-    expect(window.open).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('handoff-stay')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Opening in|Stay here|Opens in a new tab ·/)
   })
 
-  it('"Stay here" cancels the countdown and nothing opens', async () => {
+  it('builds the link with the question when the server sent none', async () => {
+    fetch.mockImplementation(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ intent: 'analysis', reply: HANDOFF_SENTENCE, actions: [], alternatives: [] }) }))
+    renderBar()
+    await ask('Which island was wettest in August?')
+    const href = screen.getByRole('link', { name: 'Open here' }).getAttribute('href')
+    expect(href).toContain('ask=Which%20island%20was%20wettest%20in%20August%3F')
+    expect(href).toContain('from=website')
+  })
+
+  it('shows no other pages under the sentence, even when the server suggested some', async () => {
+    fetch.mockImplementation(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ intent: 'analysis', reply: HANDOFF_SENTENCE, actions: [{ type: 'handoff', url: HREF }], alternatives: [{ title: 'September 2026 Monthly Climate Summary', url: '/climate-summary', why: 'the month' }] }) }))
     renderBar()
     await ask()
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
-    fireEvent.click(screen.getByTestId('handoff-stay'))
-    expect(screen.queryByTestId('handoff-countdown')).toBeNull()
-    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
-    expect(window.open).not.toHaveBeenCalled()
-    // the sentence and its link stay
-    expect(screen.getByRole('link', { name: 'here' })).toHaveAttribute('href', HREF)
+    expect(screen.queryByText(/September 2026 Monthly Climate Summary/)).toBeNull()
   })
 
-  it('shows the blocked-tab fallback link when the browser refuses the new tab', async () => {
-    window.open.mockImplementation(() => null)
-    renderBar()
-    await ask()
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(window.open).toHaveBeenCalledTimes(1)
-    const fallback = screen.getByTestId('handoff-blocked-link')
-    expect(fallback).toHaveTextContent('Your browser blocked the new tab — open it here')
-    expect(fallback).toHaveAttribute('href', HREF)
-    expect(fallback).toHaveAttribute('target', '_blank')
-  })
-
-  it('clicking "here" by hand ends the countdown so no second tab opens', async () => {
-    renderBar()
-    await ask()
-    fireEvent.click(screen.getByTestId('handoff-link'))
-    expect(screen.queryByTestId('handoff-countdown')).toBeNull()
-    await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
-    expect(window.open).not.toHaveBeenCalled()
-  })
-
-  it('counts down only for the newest analysis reply', async () => {
+  it('every analysis reply keeps its own link', async () => {
     renderBar()
     await ask('first')
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
     await ask('second')
-    const countdowns = screen.getAllByTestId('handoff-countdown')
-    expect(countdowns).toHaveLength(1)
     expect(screen.getAllByTestId('handoff-reply')).toHaveLength(2)
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(window.open).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByRole('link', { name: 'Open here' })).toHaveLength(2)
   })
 })

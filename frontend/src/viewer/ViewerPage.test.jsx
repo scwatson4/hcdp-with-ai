@@ -1,9 +1,8 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, within, cleanup as cleanupAll } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import ViewerPage, { sameMapIgnoringCamera } from './ViewerPage'
-import { MINI_GOO_MS } from '../assistant/MiniAsk'
 import { clearRasterCache } from './map/rasterCache'
 import { clearDateRanges } from './map/dateRanges'
 import { clearStationCache } from './map/stationData'
@@ -1366,7 +1365,7 @@ describe('below 768 px', () => {
   // Radix tabs change on mousedown, as a pointer does.
   const pickTab = (sheet, name) => fireEvent.mouseDown(within(sheet).getByRole('tab', { name }))
 
-  it('is a full-screen map: reading chips at the top, a floating bar with Controls, Share and Ask AI, the legend as a strip, no title card or compass', async () => {
+  it('is a full-screen map: the AI strip, reading chips at the top, a floating bar with Controls and Share, the legend as a strip, no title card or compass', async () => {
     narrowScreen(true)
     renderAt('/viewer/rainfall/day/2026-09-07/kauai?units=in')
     const viewer = screen.getByTestId('viewer')
@@ -1380,9 +1379,10 @@ describe('below 768 px', () => {
     const fab = screen.getByTestId('viewer-fab')
     expect(within(fab).getByTestId('fab-controls')).toHaveTextContent('Controls')
     expect(within(fab).getByRole('button', { name: 'Share this map' })).toBeInTheDocument()
-    const ask = within(fab).getByTestId('fab-ask')
-    expect(ask).toHaveTextContent('Ask AI')
-    expect(ask.className).toContain('hcdp-rainbow-border')              // the same Ask AI pill, in the bar
+    expect(within(fab).queryByTestId('fab-ask')).toBeNull()              // FB4: no Ask AI on the viewer
+    const strip = screen.getByTestId('viewer-ai-strip')                 // FB4: the AI row is a strip above the map
+    expect(within(strip).getByTestId('ai-overview-toggle')).toHaveAttribute('aria-expanded', 'false')
+    expect(within(strip).getByTestId('open-in-tool')).toHaveTextContent('Open in AI Data Analysis Tool')
     const pane = screen.getByTestId('map-pane')
     expect(pane).toHaveAttribute('data-phone', 'true')                  // zoom bottom-right, scale and legend above the bar (CSS)
     expect(pane).not.toHaveClass('rounded-lg')
@@ -1550,16 +1550,7 @@ describe('below 768 px', () => {
     expect(await screen.findByTestId('toast')).toHaveTextContent('Link copied')
   })
 
-  it('the Ask AI pill opens the assistant’s sheet (its own history entry)', async () => {
-    narrowScreen(true)
-    renderAt('/viewer/rainfall/day/2026-09-07/kauai')
-    fireEvent.click(screen.getByTestId('fab-ask'))
-    expect(overlay()).toBe('ask')
-    expect(loc()).toBe('/viewer/rainfall/day/2026-09-07/kauai')
-    await settle()
-  })
-
-  it('18 Oct: no AI overview over the map — an answer that opens a map leaves the map clear (the overview is in the Ask AI sheet)', async () => {
+  it('FB4: an answer that opens a map keeps its overview closed under "AI Overview" on the strip; a click opens it with no new call', async () => {
     narrowScreen(true)
     let assistant = null
     function Grab() { assistant = useAssistant(); return null }
@@ -1574,11 +1565,13 @@ describe('below 768 px', () => {
     act(() => { assistant.choose({ title: 'Daily rainfall map', path: '/viewer/rainfall/day/2026-09-07/kauai' }, { ask: 'rain on kauai', echoAsk: true, docked: true }) })
     await waitFor(() => expect(loc()).toBe('/viewer/rainfall/day/2026-09-07/kauai'), { timeout: 3000 })
     await waitFor(() => expect(assistant.summary?.status).toBe('ready'))
-    expect(screen.queryByTestId('phone-overview')).toBeNull()
-    expect(within(screen.getByTestId('viewer')).queryByTestId('ai-summary')).toBeNull()
-    // the overview went into the kept conversation, with the reply, for the Ask AI sheet
-    expect(assistant.log.at(-1)).toMatchObject({ ask: 'rain on kauai', reply: 'You chose Daily rainfall map.', path: '/viewer/rainfall/day/2026-09-07/kauai' })
-    expect(assistant.log.at(-1).overview.chunks).toEqual(['Daily rainfall on Kauaʻi for 7 September.'])
+    const strip = screen.getByTestId('viewer-ai-strip')
+    expect(within(strip).getByTestId('ai-summary')).toHaveAttribute('data-status', 'collapsed')   // it waits for a click
+    const calls = global.fetch.mock.calls.filter(([u]) => String(u).includes('/api/summary')).length
+    fireEvent.click(within(strip).getByTestId('ai-overview-toggle'))
+    expect(within(strip).getByTestId('ai-summary-chunk')).toHaveTextContent('Daily rainfall on Kauaʻi for 7 September.')
+    expect(within(strip).queryByTestId('ai-summary-followups')).toBeNull()                       // no Ask AI here to send them to
+    expect(global.fetch.mock.calls.filter(([u]) => String(u).includes('/api/summary')).length).toBe(calls)
     expect(screen.getByTestId('viewer').dataset.layout).toBe('phone-map')
   })
 
@@ -1627,12 +1620,11 @@ describe('the full-screen map on wide screens', () => {
     })
   })
 
-  it('⛶ enters it with its own history entry: the map column covers the viewport, the mini Ask AI box sits bottom-left; Esc exits', async () => {
+  it('⛶ enters it with its own history entry: the map column covers the viewport, the AI row stays above the map and there is no Ask AI box (FB4); Esc exits', async () => {
     renderWithAssistant('/viewer/rainfall/month/2026-09/statewide')
     const btn = screen.getByTestId('map-fullscreen')
     expect(btn).toHaveAccessibleName('Full-screen map')
     expect(btn.className).toContain('[@media(pointer:coarse)]:h-12')          // 44 px and more on touch
-    expect(screen.queryByTestId('mini-ask')).toBeNull()
     fireEvent.click(btn)
     expect(overlay()).toBe('full')
     expect(loc()).toBe('/viewer/rainfall/month/2026-09/statewide')            // the same address: chrome, not state
@@ -1640,17 +1632,13 @@ describe('the full-screen map on wide screens', () => {
     expect(col).toHaveAttribute('data-full', 'true')
     expect(col.className).toContain('fixed inset-0')
     expect(screen.getByTestId('map-fullscreen')).toHaveAccessibleName('Exit full screen')   // ✕ in the same place
-    const mini = screen.getByTestId('mini-ask')
-    expect(mini.className).toContain('bottom-4 left-4')                        // bottom-left, clear of Big Island
-    const box = within(mini).getByTestId('mini-ask-box')
-    expect(box.className).toContain('w-[300px]')
-    expect(within(box).getByTestId('mini-ask-bar')).toBeInTheDocument()
-    expect(within(box).getByTestId('composer-ghost')).toHaveAttribute('data-variant', 'quiet')   // its ghost, quiet
-    expect(within(box).queryByTestId('chat-history')).toBeNull()               // nothing said yet: no conversation
+    expect(screen.queryByTestId('mini-ask')).toBeNull()
+    const row = within(col).getByTestId('viewer-ai-row')
+    expect(within(row).getByTestId('open-in-tool')).toBeInTheDocument()
+    expect(row.compareDocumentPosition(within(col).getByTestId('map-area')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()   // above the map
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.getByTestId('map-column')).not.toHaveAttribute('data-full'))
     expect(overlay()).toBe('')
-    expect(screen.queryByTestId('mini-ask')).toBeNull()
   })
 
   it('Back exits; ✕ exits', async () => {
@@ -1663,116 +1651,6 @@ describe('the full-screen map on wide screens', () => {
     fireEvent.click(screen.getByTestId('map-fullscreen'))   // the ✕
     await waitFor(() => expect(screen.getByTestId('map-column')).not.toHaveAttribute('data-full'))
     expect(loc()).toBe('/viewer/rainfall/day/2026-09-07/kauai')
-  })
-
-  it('− folds the box into an Ask AI pill at the bottom-left with the goo; the pill opens it again; Esc inside the box folds it, Esc on the map exits', async () => {
-    renderWithAssistant('/viewer/rainfall/month/2026-09/statewide')
-    fireEvent.click(screen.getByTestId('map-fullscreen'))
-    fireEvent.click(screen.getByTestId('mini-ask-fold'))
-    const box = screen.getByTestId('mini-ask-box')
-    expect(box).toHaveAttribute('data-closing', 'true')
-    expect(box.className).toContain('hcdp-goo-close')
-    expect(box.parentElement.className).toContain('hcdp-goo-wrap')
-    expect(box.style.transformOrigin).toBe('0% 100%')                         // it melts into the pill's corner
-    const pill = await screen.findByTestId('mini-ask-pill', {}, { timeout: MINI_GOO_MS + 1000 })
-    expect(pill).toHaveTextContent('Ask AI')
-    expect(pill.className).toContain('hcdp-rainbow-border')
-    expect(pill.className).toContain('hcdp-goo-pop')
-    expect(screen.getByTestId('mini-ask')).toHaveAttribute('data-folded', 'true')
-    expect(screen.getByTestId('map-column').style.getPropertyValue('--hcdp-mini-clear')).toBe('68px')
-    fireEvent.click(pill)
-    expect(screen.getByTestId('mini-ask-box')).toBeInTheDocument()
-    // Esc inside the box (an empty field: nothing for the field itself to close or clear) folds it…
-    fireEvent.keyDown(within(screen.getByTestId('mini-ask-box')).getByTestId('assistant-input'), { key: 'Escape' })
-    expect(screen.getByTestId('mini-ask-box')).toHaveAttribute('data-closing', 'true')
-    expect(screen.getByTestId('map-column')).toHaveAttribute('data-full', 'true')
-    await screen.findByTestId('mini-ask-pill', {}, { timeout: MINI_GOO_MS + 1000 })
-    // …and Esc on the map exits
-    fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(screen.getByTestId('map-column')).not.toHaveAttribute('data-full'))
-  })
-
-  it('an ask that opens another map changes it in place — still full screen, the entry replaced — and its reply and overview are in the box’s history (18 Oct), never on the page', async () => {
-    navigateReply = { intent: 'navigate', reply: 'Here is Oʻahu for the same month.', actions: [{ type: 'navigate', path: '/viewer/rainfall/month/2026-09/oahu' }], alternatives: [], destination: { title: 'Monthly rainfall map', path: '/viewer/rainfall/month/2026-09/oahu' } }
-    renderWithAssistant('/viewer/rainfall/month/2026-09/statewide')
-    fireEvent.click(screen.getByTestId('map-fullscreen'))
-    const field = within(screen.getByTestId('mini-ask-box')).getByTestId('assistant-input')
-    fireEvent.change(field, { target: { value: 'oahu instead' } })
-    fireEvent.keyDown(field, { key: 'Enter' })
-    expect(within(screen.getByTestId('mini-ask-box')).getByTestId('mini-ask-working')).toHaveTextContent('Thinking…')   // the staged wait line under it
-    await waitFor(() => expect(loc()).toBe('/viewer/rainfall/month/2026-09/oahu'))
-    expect(navType()).toBe('REPLACE')                                    // in place
-    expect(overlay()).toBe('full')
-    expect(screen.getByTestId('map-column')).toHaveAttribute('data-full', 'true')
-    await waitFor(() => expect(assistant.summary?.status).toBe('ready'))
-    // the box shows the conversation: the question, the reply and the map's overview inside it
-    const history = within(screen.getByTestId('mini-ask-box')).getByTestId('chat-history')
-    expect(within(history).getByTestId('user-bubble')).toHaveTextContent('oahu instead')
-    const reply = within(history).getByTestId('assistant-bubble')
-    expect(within(reply).getByTestId('chat-reply')).toHaveTextContent('Here is Oʻahu for the same month.')
-    await waitFor(() => expect(within(reply).getByTestId('ai-summary')).toHaveAttribute('data-status', 'ready'))
-    expect(within(reply).getByTestId('ai-summary-chunk')).toHaveTextContent('Daily rainfall on Kauaʻi for 7 September.')
-    expect(screen.getByTestId('mini-ask-box').className).toContain('w-[340px]')
-    // nothing on the page: not over the map, not in the rail after exiting, no strip
-    fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(screen.getByTestId('map-column')).not.toHaveAttribute('data-full'))
-    expect(loc()).toBe('/viewer/rainfall/month/2026-09/oahu')
-    expect(screen.queryByTestId('ai-summary')).toBeNull()
-    expect(assistant.strip).toBeNull()
-  })
-
-  it('when the overview cannot be written, the reply alone is in the box — and no strip waits for the normal page (18 Oct)', async () => {
-    navigateReply = { intent: 'navigate', reply: 'Here is Oʻahu for the same month.', actions: [{ type: 'navigate', path: '/viewer/rainfall/month/2026-09/oahu' }], alternatives: [], destination: { title: 'Monthly rainfall map', path: '/viewer/rainfall/month/2026-09/oahu' } }
-    const base = global.fetch
-    global.fetch = vi.fn(async (url, init = {}) => (String(url) === '/api/summary' ? { ok: false, status: 503, json: async () => ({}) } : base(url, init)))
-    renderWithAssistant('/viewer/rainfall/month/2026-09/statewide')
-    fireEvent.click(screen.getByTestId('map-fullscreen'))
-    const field = within(screen.getByTestId('mini-ask-box')).getByTestId('assistant-input')
-    fireEvent.change(field, { target: { value: 'oahu instead' } })
-    fireEvent.keyDown(field, { key: 'Enter' })
-    await waitFor(() => expect(loc()).toBe('/viewer/rainfall/month/2026-09/oahu'))
-    const history = within(screen.getByTestId('mini-ask-box')).getByTestId('chat-history')
-    await waitFor(() => expect(assistant.log.at(-1).overview).toBeNull())
-    expect(within(history).getByTestId('chat-reply')).toHaveTextContent('Here is Oʻahu for the same month.')
-    expect(within(history).queryByTestId('ai-summary')).toBeNull()
-    expect(assistant.strip).toBeNull()
-    fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(screen.getByTestId('map-column')).not.toHaveAttribute('data-full'))
-    expect(assistant.strip).toBeNull()
-  })
-
-  it('a typeahead choice in the mini box changes the map in place too, empties the field and lets go of it, so Esc leaves full screen', async () => {
-    renderWithAssistant('/viewer/rainfall/month/2026-09/statewide')
-    fireEvent.click(screen.getByTestId('map-fullscreen'))
-    const box = screen.getByTestId('mini-ask-box')
-    const field = within(box).getByTestId('assistant-input')
-    field.focus()
-    fireEvent.change(field, { target: { value: 'daily rainfall map' } })
-    const row = await within(box).findAllByTestId('typeahead-row')
-    expect(within(box).getByTestId('typeahead')).toHaveAttribute('data-direction', 'up')   // it opens upward from the box
-    fireEvent.click(row.find((r) => r.dataset.kind === 'map'))
-    await waitFor(() => expect(loc()).toMatch(/^\/viewer\/rainfall\/day\/\d{4}-\d{2}-\d{2}\/statewide$/), { timeout: 3000 })
-    expect(navType()).toBe('REPLACE')
-    expect(screen.getByTestId('map-column')).toHaveAttribute('data-full', 'true')
-    expect(field).toHaveValue('')
-    expect(document.activeElement).not.toBe(field)
-    fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(screen.getByTestId('map-column')).not.toHaveAttribute('data-full'))
-  })
-
-  it('a reply with nowhere to go shows in the box’s history under its question (18 Oct: the box keeps the conversation)', async () => {
-    navigateReply = { intent: 'info', reply: 'Monthly maps come out a few days after the month ends.', actions: [], alternatives: [] }
-    renderWithAssistant('/viewer/rainfall/month/2026-09/statewide')
-    fireEvent.click(screen.getByTestId('map-fullscreen'))
-    const box = screen.getByTestId('mini-ask-box')
-    const field = within(box).getByTestId('assistant-input')
-    fireEvent.change(field, { target: { value: 'when is the october map' } })
-    fireEvent.keyDown(field, { key: 'Enter' })
-    expect(await within(box).findByTestId('chat-reply')).toHaveTextContent('Monthly maps come out a few days after the month ends.')
-    expect(within(box).getByTestId('user-bubble')).toHaveTextContent('when is the october map')
-    expect(within(box).getByTestId('mini-ask-reset')).toHaveTextContent('Start over')
-    fireEvent.click(within(box).getByTestId('mini-ask-reset'))
-    expect(within(screen.getByTestId('mini-ask-box')).queryByTestId('chat-history')).toBeNull()
   })
 
   it('is not offered on phones (the phone viewer is full screen already)', async () => {
@@ -1790,10 +1668,9 @@ describe('the full-screen map on wide screens', () => {
   })
 })
 
-// ── the Ask AI popup on the viewer keeps the conversation (18 Oct) ─────────────────────────────────────────────────────
-// The user: "In the Visualize Data tool the AI overview should not appear automatically … I'd rather it appear inside the
-// 'Ask AI' popup. Also that popup should keep conversation history."
-describe('the Ask AI popup on the viewer keeps the conversation (18 Oct)', () => {
+// ── FB4 (the owner, 12 Nov 2026): no Ask AI box on the map viewer; an AI Overview opened by a click and
+// "Open in AI Data Analysis Tool" above the map. This replaces the 18 Oct pick (answers inside Ask AI, with history). ────
+describe('the viewer’s AI row (FB4)', () => {
   let assistant = null
   let goTo = () => {}
   function Grab() { assistant = useAssistant(); const navigate = useNavigate(); goTo = (p) => navigate(p); return null }
@@ -1829,96 +1706,71 @@ describe('the Ask AI popup on the viewer keeps the conversation (18 Oct)', () =>
   })
   afterEach(() => { vi.unstubAllGlobals(); document.documentElement.classList.remove('hcdp-scroll-lock') })
 
-  it('on a phone: the sheet holds both answers with their overviews, stays open over each new map, and keeps them across a route change and a reload; Start over clears them', async () => {
-    narrowScreen(true)
-    replies = [toMap('/viewer/rainfall/day/2026-09-07/kauai', 'Here is Kauaʻi on 7 September.'), toMap('/viewer/rainfall/day/2026-09-07/oahu', 'Here is Oʻahu on the same day.')]
-    const { unmount } = mountApp('/viewer/rainfall/day/2026-09-01/kauai')
-    expect(screen.queryByTestId('ai-summary')).toBeNull()
-    fireEvent.click(screen.getByTestId('fab-ask'))
-    await screen.findByTestId('ask-sheet')
-    const ask = (q) => {
-      const field = within(within(screen.getByTestId('ask-sheet')).getByTestId('ask-sheet-box')).getByTestId('assistant-input')
-      fireEvent.change(field, { target: { value: q } })
-      fireEvent.keyDown(field, { key: 'Enter' })
-    }
-    ask('rain on kauai during lowell')
-    // the question is in the sheet at once, the staged wait line under it
-    expect(within(screen.getByTestId('ask-sheet')).getByTestId('user-bubble')).toHaveTextContent(/^rain on kauai during lowell/)
-    expect(within(screen.getByTestId('ask-sheet')).getByTestId('chat-working')).toHaveTextContent('Thinking…')
-    await waitFor(() => expect(loc()).toBe('/viewer/rainfall/day/2026-09-07/kauai'))
-    expect(overlay()).toBe('ask')                                                         // the sheet stays open over the new map
-    let history = within(screen.getByTestId('ask-sheet')).getByTestId('chat-history')
-    await waitFor(() => expect(within(history).getByTestId('ai-summary')).toHaveAttribute('data-status', 'ready'))
-    expect(within(history).getByTestId('chat-reply')).toHaveTextContent('Here is Kauaʻi on 7 September.')
-    expect(within(history).getByTestId('ai-summary-chunk')).toHaveTextContent('The map for /viewer/rainfall/day/2026-09-07/kauai.')
-    expect(within(history).getByTestId('ai-summary-sources')).toHaveTextContent('Visualize Data')
-    expect(within(history).getByTestId('ai-overview-toggle')).toHaveAttribute('aria-expanded', 'true')
-    expect(within(screen.getByTestId('viewer')).queryByTestId('ai-summary')).toBeNull()   // nothing over the map
-    expect(within(history).getAllByTestId('chat-followup').map((b) => b.textContent)).toEqual(['Show Maui instead', 'Where is the station data?'])
-    // a second question: both answers in the sheet, the newest at the bottom with its overview open, the earlier one closed
-    ask('and oahu')
-    await waitFor(() => expect(loc()).toBe('/viewer/rainfall/day/2026-09-07/oahu'))
-    expect(overlay()).toBe('ask')
-    history = within(screen.getByTestId('ask-sheet')).getByTestId('chat-history')
-    await waitFor(() => expect(within(history).getAllByTestId('ai-summary')).toHaveLength(2))
-    await waitFor(() => expect(within(history).getAllByTestId('ai-summary')[1]).toHaveAttribute('data-status', 'ready'))
-    const exchanges = within(history).getAllByTestId('chat-exchange')
-    expect(exchanges).toHaveLength(2)
-    expect(within(exchanges[0]).getByTestId('user-bubble')).toHaveTextContent(/^rain on kauai during lowell/)
-    expect(within(exchanges[1]).getByTestId('user-bubble')).toHaveTextContent(/^and oahu/)
-    expect(within(exchanges[0]).getByTestId('ai-summary')).toHaveAttribute('data-status', 'collapsed')   // "AI Overview ›", reopenable
-    expect(within(exchanges[1]).getByTestId('ai-summary-chunk')).toHaveTextContent('The map for /viewer/rainfall/day/2026-09-07/oahu.')
-    fireEvent.click(within(exchanges[0]).getByTestId('ai-overview-toggle'))
-    expect(within(exchanges[0]).getByTestId('ai-summary')).toHaveAttribute('data-status', 'ready')
-    // a route change within the viewer that the assistant did not cause: the conversation stays
-    fireEvent.click(screen.getByTestId('ask-sheet-close'))
-    await waitFor(() => expect(screen.queryByTestId('ask-sheet')).toBeNull(), { timeout: 2000 })
-    act(() => goTo('/viewer/rainfall/day/2026-09-08/oahu'))
-    expect(loc()).toBe('/viewer/rainfall/day/2026-09-08/oahu')
-    fireEvent.click(screen.getByTestId('fab-ask'))
-    expect(within(await screen.findByTestId('ask-sheet')).getAllByTestId('chat-exchange')).toHaveLength(2)
-    // a reload in the same tab keeps it (sessionStorage, for the visit); Start over clears it
-    unmount()
-    expect(JSON.parse(sessionStorage.getItem(HISTORY_KEY)).items.map((x) => x.ask)).toEqual(['rain on kauai during lowell', 'and oahu'])
-    mountApp('/viewer/rainfall/day/2026-09-08/oahu')
-    fireEvent.click(screen.getByTestId('fab-ask'))
-    const reloaded = await screen.findByTestId('ask-sheet')
-    expect(within(reloaded).getAllByTestId('chat-exchange')).toHaveLength(2)
-    expect(within(reloaded).getAllByTestId('ai-summary-sources')[0]).toHaveTextContent('Visualize Data')
-    fireEvent.click(within(reloaded).getByTestId('ask-sheet-reset'))
-    expect(within(screen.getByTestId('ask-sheet')).queryByTestId('chat-history')).toBeNull()
-    expect(sessionStorage.getItem(HISTORY_KEY)).toBeNull()
-  }, 20000)
+  const summaryCalls = () => global.fetch.mock.calls.filter(([u]) => String(u) === '/api/summary')
 
-  it('on a wide screen: the docked bar’s dropdown holds the conversation — it opens with the question, stays open over the new map, holds both answers, and opens again on focus after a route change', async () => {
-    replies = [toMap('/viewer/rainfall/day/2026-09-07/kauai', 'Here is Kauaʻi on 7 September.'), toMap('/viewer/rainfall/day/2026-09-07/oahu', 'Here is Oʻahu on the same day.')]
+  it('a map viewer page has no Ask AI box at the top; the launcher keeps it', async () => {
     mountApp('/viewer/rainfall/day/2026-09-01/kauai')
-    const field = () => within(screen.getByTestId('assistant-bar')).getByTestId('assistant-input')
-    act(() => field().focus())
-    expect(screen.queryByTestId('assistant-dropdown')).toBeNull()                         // nothing said yet: no dropdown
-    fireEvent.change(field(), { target: { value: 'rain on kauai during lowell' } })
-    fireEvent.keyDown(field(), { key: 'Enter' })
-    const dd = screen.getByTestId('assistant-dropdown')                                    // it opens with the question
-    expect(within(dd).getByTestId('user-bubble')).toHaveTextContent(/^rain on kauai during lowell/)
-    expect(within(dd).getByTestId('chat-working')).toHaveTextContent('Thinking…')
-    await waitFor(() => expect(loc()).toBe('/viewer/rainfall/day/2026-09-07/kauai'))
-    expect(screen.getByTestId('assistant-dropdown')).toBeInTheDocument()                  // and stays open over the new map
-    await waitFor(() => expect(within(screen.getByTestId('assistant-dropdown')).getByTestId('ai-summary')).toHaveAttribute('data-status', 'ready'))
-    expect(within(screen.getByTestId('assistant-dropdown')).getByTestId('ai-summary-chunk')).toHaveTextContent('The map for /viewer/rainfall/day/2026-09-07/kauai.')
-    expect(within(screen.getByTestId('viewer')).queryByTestId('ai-summary')).toBeNull()   // the rail has no overview
-    expect(screen.queryByTestId('reply-strip')).toBeNull()
-    fireEvent.change(field(), { target: { value: 'and oahu' } })
-    fireEvent.keyDown(field(), { key: 'Enter' })
-    await waitFor(() => expect(loc()).toBe('/viewer/rainfall/day/2026-09-07/oahu'))
-    await waitFor(() => expect(within(screen.getByTestId('assistant-dropdown')).getAllByTestId('chat-exchange')).toHaveLength(2))
-    // a route change from the rail closes it; the bar's focus opens it again, both answers still there
-    act(() => goTo('/viewer/rainfall/day/2026-09-08/oahu'))
-    await waitFor(() => expect(screen.queryByTestId('assistant-dropdown')).toBeNull())
-    act(() => field().blur())
-    act(() => field().focus())
-    const again = await screen.findByTestId('assistant-dropdown')
-    expect(within(again).getAllByTestId('chat-exchange').map((x) => within(x).getByTestId('chat-reply').textContent)).toEqual(['Here is Kauaʻi on 7 September.', 'Here is Oʻahu on the same day.'])
-  }, 20000)
+    expect(screen.queryByTestId('assistant-bar')).toBeNull()
+    expect(screen.getByTestId('viewer-ai-row')).toBeInTheDocument()
+    await settle()
+    cleanupAll()
+    mountApp('/viewer')
+    expect(screen.getByTestId('assistant-bar')).toBeInTheDocument()
+    await settle()
+  })
+
+  it('the AI Overview waits closed; the first click writes it for the map on screen, a second open reuses it, a new map starts closed', async () => {
+    mountApp('/viewer/rainfall/day/2026-09-07/kauai')
+    const row = screen.getByTestId('viewer-ai-row')
+    const toggle = within(row).getByTestId('ai-overview-toggle')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveTextContent('AI Overview')
+    await settle()
+    expect(summaryCalls()).toHaveLength(0)                                    // nothing is written before the click
+    fireEvent.click(toggle)
+    expect(summaryCalls()).toHaveLength(1)
+    expect(JSON.parse(summaryCalls()[0][1].body)).toEqual({ message: '', reply: '', path: '/viewer/rainfall/day/2026-09-07/kauai', intent: 'viewer' })
+    await waitFor(() => expect(within(row).getByTestId('ai-summary')).toHaveAttribute('data-status', 'ready'))
+    expect(within(row).getByTestId('ai-summary-chunk')).toHaveTextContent('The map for /viewer/rainfall/day/2026-09-07/kauai.')
+    expect(within(row).getByTestId('ai-summary-sources')).toHaveTextContent('Visualize Data')
+    expect(within(row).queryByTestId('ai-summary-followups')).toBeNull()
+    fireEvent.click(within(row).getByTestId('ai-overview-toggle'))           // close
+    fireEvent.click(within(row).getByTestId('ai-overview-toggle'))           // and open again: the same copy
+    expect(summaryCalls()).toHaveLength(1)
+    act(() => goTo('/viewer/rainfall/day/2026-09-08/kauai'))
+    await waitFor(() => expect(within(screen.getByTestId('viewer-ai-row')).getByTestId('ai-overview-toggle')).toHaveAttribute('aria-expanded', 'false'))
+    expect(summaryCalls()).toHaveLength(1)
+  })
+
+  it('says so in one line when the overview cannot be written, and a new click tries again', async () => {
+    const base = global.fetch
+    global.fetch = vi.fn(async (url, init = {}) => (String(url) === '/api/summary' ? { ok: false, status: 503, json: async () => ({}) } : base(url, init)))
+    mountApp('/viewer/temperature-max/month/2026-08/oahu')
+    const row = screen.getByTestId('viewer-ai-row')
+    fireEvent.click(within(row).getByTestId('ai-overview-toggle'))
+    expect(await within(row).findByTestId('ai-summary-failed')).toHaveTextContent('No overview right now. Try again later.')
+    fireEvent.click(within(row).getByTestId('ai-overview-toggle'))
+    fireEvent.click(within(row).getByTestId('ai-overview-toggle'))
+    expect(summaryCalls()).toHaveLength(2)
+  })
+
+  it('"Open in AI Data Analysis Tool" sits top right and carries the map and every setting the address holds, in a new tab', async () => {
+    mountApp('/viewer/rainfall/day/2026-09-07/kauai?ramp=turbo&range=0..120&units=in&opacity=60&layers=stations&compare=2025-09-07')
+    const link = within(screen.getByTestId('viewer-ai-row')).getByTestId('open-in-tool')
+    expect(link).toHaveTextContent('Open in AI Data Analysis Tool')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link.parentElement).toHaveAttribute('data-testid', 'ai-summary-header-end')   // the right end of the overview's first line
+    expect(link.parentElement.className).toContain('ml-auto')
+    const u = new URL(link.getAttribute('href'))
+    expect(u.searchParams.get('ctx')).toBe('viewer:/viewer/rainfall/day/2026-09-07/kauai')
+    expect(u.searchParams.get('from')).toBe('website')
+    expect(u.searchParams.get('ask')).toBeNull()                              // no question: the tool leaves its box ready
+    const view = new URLSearchParams(u.searchParams.get('view'))
+    expect(Object.fromEntries(view)).toEqual({ ramp: 'turbo', range: '0..120', units: 'in', opacity: '60', layers: 'stations', compare: '2025-09-07' })
+    // the rail no longer has its own door
+    expect(screen.queryByTestId('analyze-ai')).toBeNull()
+    await settle()
+  })
 
   it('elsewhere the popup is as it was: the latest reply only', async () => {
     narrowScreen(true)

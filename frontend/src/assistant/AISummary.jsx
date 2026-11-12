@@ -221,7 +221,7 @@ function Chunks({ chunks, cites, sources, number, reduce, testid, chunkTestid, s
  * `variant` 'chat' is the compact form inside the Ask AI popup's history (no "Wrong page?" or thumbs of its own — the
  * reply's bubble has them —, and its Show more unfolds the further sentences only).
  */
-export function SummaryBlock({ summary, open = true, onToggle, send, choose, reportWrongPage, className, scrollIntoView, variant = 'page' }) {
+export function SummaryBlock({ summary, open = true, onToggle, send, choose, reportWrongPage, className, headerClassName, headerEnd = null, scrollIntoView, variant = 'page' }) {
   const ref = useRef(null)
   const gradId = useId().replace(/:/g, '')
   const bodyId = `ai-overview-${useId().replace(/:/g, '')}`
@@ -264,16 +264,18 @@ export function SummaryBlock({ summary, open = true, onToggle, send, choose, rep
     <section ref={ref} aria-label="AI Overview" data-testid="ai-summary" data-status={shown} data-open={open ? 'true' : 'false'} data-kind={summary.page ? 'page' : 'answer'} data-variant={variant}
       className={cn('hcdp-ai-summary relative pl-4', className)} style={{ scrollMarginTop: 'calc(var(--hcdp-sticky-h, 7rem) + 1rem)' }}>
       <span aria-hidden="true" className="hcdp-ai-summary-rule" />
-      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5" data-testid="ai-summary-header">
+      <div className={cn('flex flex-wrap items-center gap-x-3.5 gap-y-0.5', headerClassName)} data-testid="ai-summary-header">
         {/* 18 Oct: the header is the toggle — "AI Overview ⌄" open, "AI Overview ›" closed — in place of the ✕ */}
         <button type="button" onClick={toggle} aria-expanded={open} aria-controls={bodyId} data-testid="ai-overview-toggle"
           className="inline-flex items-center gap-2 rounded-md py-1 pr-1 text-[13px] font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11">
           <Star id={gradId} /><span data-testid="ai-overview-title">AI Overview</span>
           <Chevron className="-ml-1 h-3.5 w-3.5 shrink-0 -translate-y-[1.5px] text-subtle" strokeWidth={2.25} aria-hidden="true" data-testid="ai-overview-chevron" data-direction={open ? 'down' : 'right'} />
         </button>
+        {/* FB4: the viewer puts "Open in AI Data Analysis Tool" at the right end of this first line */}
+        {headerEnd && <div className="ml-auto shrink-0" data-testid="ai-summary-header-end">{headerEnd}</div>}
         {/* UI7 A: row one is the label with the cited sources beside it (they wrap under it on a narrow screen) */}
         {ready && cited.list.length > 0 && (
-          <p className="min-w-0 text-[13px] leading-snug text-subtle" data-testid="ai-summary-sources">
+          <p className={cn('min-w-0 text-[13px] leading-snug text-subtle', headerEnd && 'basis-full')} data-testid="ai-summary-sources">
             From HCDP:{' '}
             {cited.list.map(({ n, source: s }) => (
               <span key={s.url}>
@@ -292,6 +294,8 @@ export function SummaryBlock({ summary, open = true, onToggle, send, choose, rep
           <span className="hcdp-comet-ring hcdp-comet-ring-sm" aria-hidden="true" />Writing an overview of this page…
         </p>
       )}
+      {/* FB4: a viewer map's overview is written on the click; when that fails, one quiet line (a new click tries again) */}
+      {shown === 'failed' && <p className="mt-1.5 text-sm text-subtle" role="status" data-testid="ai-summary-failed">No overview right now. Try again later.</p>}
       {shown === 'ready' && (
         <>
           <div className="mt-1.5">

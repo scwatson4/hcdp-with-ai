@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { AssistantProvider, HOLD_MS, NARRATION, THINKING_MS, WAIT_FINDING, WAIT_HANDOFF, WAIT_THINKING } from './AssistantProvider'
+import { AssistantProvider, HOLD_MS, NARRATION, THINKING_MS, WAIT_FINDING, WAIT_THINKING } from './AssistantProvider'
 import AssistantPanel, { HANDOFF_SENTENCE } from './AssistantPanel'
 
 // R6 C (13 Oct): the wait line under the landing bar is staged — "Thinking…" at once, "Finding the right page…"
@@ -81,15 +81,14 @@ describe('the staged wait line under the landing bar (R6 C)', () => {
     expect(screen.getByTestId('landing-answers')).toHaveTextContent('Opening the Rainfall Atlas in a new tab.')
   })
 
-  it('a hand-off says "Opening the AI data analysis tool…" for one hold, then the card with its countdown', async () => {
+  it('a hand-off (OS65) ends the wait line at once and shows the card, with no countdown', async () => {
     mount()
     await typeAndSend('total rain at Hilo during Lowell')
     const reply = { intent: 'analysis', reply: HANDOFF_SENTENCE, actions: [{ type: 'handoff', url: 'https://ai.example.org/?ask=x&from=website' }], alternatives: [] }
     await act(async () => { resolve({ ok: true, json: async () => reply }); await vi.advanceTimersByTimeAsync(10) })
-    expect(screen.getByTestId('landing-status')).toHaveTextContent(WAIT_HANDOFF)
-    expect(screen.queryByTestId('handoff-reply')).toBeNull()
-    await tick(HOLD_MS + 20)
     expect(screen.queryByTestId('landing-working')).toBeNull()
-    expect(screen.getByTestId('handoff-countdown')).toHaveTextContent('Opening in 5 s')
+    expect(screen.getByTestId('handoff-reply')).toBeInTheDocument()
+    await tick(HOLD_MS + 6000)
+    expect(screen.queryByTestId('handoff-countdown')).toBeNull()
   })
 })

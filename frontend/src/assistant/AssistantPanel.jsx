@@ -15,8 +15,9 @@ import { AnswerFeedback } from '../feedback/Thumbs'
 // T2 pick B (2026-10-08): the hand-off moment. The sentence is fixed (the backend writes the
 // same words into the conversation history); "here" is the link; a grey line says what to
 // expect; the newest analysis reply counts down five seconds and opens the tab by itself.
-export const HANDOFF_SENTENCE = 'This is better answered by our AI data analysis tool. Try it out here'
-export const HANDOFF_NOTE = 'Opens in a new tab · your question comes with you · sign in there with a code or an HCDP API key'
+// OS65 (the owner, 12 Nov 2026): exactly this sentence; "Open here" is the link that opens the tool with the question.
+export const HANDOFF_SENTENCE = 'This is better answered by our AI data analysis tool. Open here'
+export const HANDOFF_LINK_TEXT = 'Open here'
 
 export const MAX_LINES = 3
 export const QUIET_HOLD_MS = 3500   // N3 B: how long the docked bar's still ghost holds an example
@@ -78,25 +79,14 @@ function Alternative({ a }) {
     : <a href={a.url} target="_blank" rel="noopener noreferrer" className="block rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs hover:border-foreground">{inner}</a>
 }
 
-/** An analysis reply: the fixed sentence with "here" as the link, the grey note, and the countdown
- *  (or its outcome) when this is the reply the provider is counting down for. */
+/** An analysis reply (OS65): the fixed sentence, with "Open here" as the link to the AI data analysis tool (the question
+ *  attached). Nothing counts down and nothing opens by itself. */
 export function HandoffReply({ m }) {
-  const { handoff, stayHere, settleHandoff } = useAssistant()
   const href = m.actions?.find((a) => a.type === 'handoff')?.url || handoffUrl({})
-  const mine = handoff && handoff.id === m.id ? handoff : null
-  const link = (text, testid) => <a href={href} target="_blank" rel="noopener noreferrer" onClick={settleHandoff} className="font-medium underline underline-offset-2 hover:text-accent" data-testid={testid}>{text}</a>
   return (
-    <div data-testid="handoff-reply">
-      <p data-testid="handoff-sentence">{HANDOFF_SENTENCE.slice(0, -4)}{link('here', 'handoff-link')}</p>
-      <p className="mt-1 text-xs text-subtle">{HANDOFF_NOTE}</p>
-      {mine?.status === 'counting' && (
-        <p className="mt-1 text-xs text-subtle" data-testid="handoff-countdown" aria-live="off">
-          Opening in {mine.remaining} s · <button type="button" onClick={stayHere} className="inline-flex items-center rounded px-1 font-medium text-foreground underline underline-offset-2 hover:text-accent [@media(pointer:coarse)]:min-h-11" data-testid="handoff-stay">Stay here</button>
-        </p>
-      )}
-      {mine?.status === 'blocked' && <p className="mt-1 text-xs" data-testid="handoff-blocked">{link('Your browser blocked the new tab — open it here', 'handoff-blocked-link')}</p>}
-      {mine?.status === 'opened' && <p className="mt-1 text-xs text-subtle" data-testid="handoff-opened">Opened in a new tab</p>}
-    </div>
+    <p data-testid="handoff-reply">
+      <span data-testid="handoff-sentence">{HANDOFF_SENTENCE.slice(0, -HANDOFF_LINK_TEXT.length)}<a href={href} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2 hover:text-accent" data-testid="handoff-link">{HANDOFF_LINK_TEXT}</a></span><span className="sr-only"> (opens in a new tab)</span>
+    </p>
   )
 }
 

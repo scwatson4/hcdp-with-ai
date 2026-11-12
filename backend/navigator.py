@@ -100,9 +100,9 @@ DOWNLOAD_PATH = "/data/api"
 DOWNLOAD_HINT_KEYS = ("product", "period", "start", "end", "extents", "event", "place", "files")
 # The model may also answer "off_topic" (the scope guard, 13 Oct); normalize() turns it into the fixed info reply below.
 MODEL_INTENTS = INTENTS | {"off_topic"}
-# The one sentence an analysis reply says (the assistant links "here"; the frontend renders the same words), so the
-# conversation history reads as the visitor saw it. T2 pick B, 2026-10-08.
-ANALYSIS_REPLY = "This is better answered by our AI data analysis tool. Try it out here"
+# The one sentence an analysis reply says (the frontend renders the same words, "Open here" as the link), so the
+# conversation history reads as the visitor saw it. OS65 (the owner, 12 Nov 2026): exactly this sentence, no countdown.
+ANALYSIS_REPLY = "This is better answered by our AI data analysis tool. Open here"
 # The scope guard's one reply (13 Oct): the assistant helps with HCDP and nothing else.
 OFF_TOPIC_REPLY = "I can only help with the Hawaiʻi Climate Data Portal — its maps, stations, reports, downloads and tools. Try asking for a map, a station or a page."
 OFF_TOPIC_ALTERNATIVES = [

@@ -227,6 +227,25 @@ APP_OVERVIEW_SYSTEM = (
     'Respond with ONLY a JSON object: {"summary": "…", "more": "…", "followups": ["…", "…", "…"]}'
 )
 
+# FB4 (12 Nov 2026): the overview a viewer map shows when the visitor clicks "AI Overview" on it, with no ask. Written
+# on that click for the map on screen (the dataset, the kind of period, the date, the place), so it describes the map.
+VIEWER_OVERVIEW_SYSTEM = (
+    "You write the short AI overview a visitor opens with a click above a climate map on the Hawaiʻi Climate Data Portal "
+    "(HCDP) website. You are given what the map shows (the dataset, daily or monthly, the date and the place), what the "
+    "site's catalog says about it and a numbered list of HCDP pages (the sources).\n"
+    "1. summary: 2 or 3 short plain sentences, at most 60 words in all: what this map shows, how the data behind it is "
+    "made, and what a visitor can do on it (pick a date or a place, turn on stations, compare two dates).\n"
+    "2. more: 2 to 4 further plain sentences, at most 80 words in all, on how to read it and where the data comes from — "
+    "only what the description and the sources support.\n"
+    "3. followups: an empty list.\n"
+    "Rules for the sentences: address the visitor as 'you'; plain words only — no markdown, no lists, no URLs, no "
+    "quotation marks, no first person; use only facts from the description and the sources; never invent numbers, values, "
+    "names, dates or features, and never state what the map's values are (you cannot see them). End each sentence with the "
+    "number(s) of the source(s) it rests on, in square brackets after the full stop, for example '… the rainfall maps. [1]'.\n"
+    + KEY_TERMS_RULE +
+    'Respond with ONLY a JSON object: {"summary": "…", "more": "…", "followups": []}'
+)
+
 FOLLOWUPS_SYSTEM = (
     "You suggest follow-up questions on the Hawaiʻi Climate Data Portal (HCDP) website. You are given the page a "
     "visitor is looking at: its kind, title, a description and when it is the right answer, and for a map, what it "
@@ -260,9 +279,12 @@ class SummaryLLM:
     def configured(self) -> bool:
         return self._client is not None
 
-    def complete(self, system: str, user: str, max_completion_tokens: int | None = None) -> dict | None:
+    def complete(self, system: str, user: str, max_completion_tokens: int | None = None, timeout: float | None = None) -> dict | None:
+        """`timeout` (seconds) overrides the client's own for this call: FB4's viewer overview is written while the visitor
+        waits after a click, with more time than an answer's overview gets."""
         if not self._client or not (user or "").strip():
             return None
+        client = self._client.with_options(timeout=float(timeout)) if timeout else self._client
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user.strip()[:4000]}]
         budget = max_completion_tokens or self.max_completion_tokens
         base = dict(model=self.model, messages=msgs)
@@ -277,7 +299,7 @@ class SummaryLLM:
         last = None
         for kw in attempts:
             try:
-                resp = self._client.chat.completions.create(**kw)
+                resp = client.chat.completions.create(**kw)
                 self.stats["last_ms"] = int((time.monotonic() - t0) * 1000)
                 out = parse_json(resp.choices[0].message.content or "")
                 self.stats["last_error"] = None

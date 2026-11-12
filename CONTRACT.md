@@ -16,15 +16,21 @@ nothing on a server), and has no visualisation panel.
 Every link into the AI data analysis tool has one shape, built by `frontend/src/site/handoff.js`
 (`handoffUrl({question, viewerPath})`) and mirrored by `backend/navigator.py` (`Navigator.handoff_url`):
 ```
-${AI_INTERFACE}/?ask=<question>&ctx=viewer:<canonical website viewer path>&from=website
+${AI_INTERFACE}/?ask=<question>&ctx=viewer:<canonical website viewer path>&view=<viewer options>&from=website
 ```
 - `ask` — the question text as typed, URL-encoded, at most 500 characters; omitted when there is none.
 - `ctx` — present only when the visitor was on a viewer page: `viewer:` plus the canonical viewer path
   **without origin or query** (e.g. `ctx=viewer:/viewer/rainfall/day/2026-09-07/kauai`). The question is
   never reworded to describe the view — the ctx carries it.
+- `view` — FB4 (12 Nov 2026), only with `ctx` and only from "Open in AI Data Analysis Tool": the viewer's own options
+  as its canonical query spells them (`ramp`, `scale`, `range`, `log`, `units`, `basemap`, `opacity`, `layers`,
+  `station`, `pin`, `ts`, `tsp`, `compare`, `lat`, `lng`, `z`), URL-encoded, at most 600 characters
+  (`handoffUrl({viewerPath, carryView: true})`). The tool (`lib/websiteViewer.js` `websiteMapArrival`) opens the same
+  map with what it can show and lists the rest as not carried. An older tool ignores the key.
 - `from=website` — always.
-`AI_INTERFACE` is `VITE_AI_INTERFACE_URL` in the frontend and `AI_INTERFACE_URL` (`ai_interface_url`) in the
-backend. Keep the two builders in step.
+`AI_INTERFACE` is one setting (FB4): `AI_INTERFACE_URL` on the server, which the backend's hand-off links use and which
+every page carries as `<meta name="hcdp-ai-interface">` (`app.ai_interface_meta`); the frontend reads that tag first,
+then the build's `VITE_AI_INTERFACE_URL`, then the live tool's address. Keep the two builders in step.
 
 ## The doors to the AI data analysis tool (T1 picks A + D, 2026-10-08)
 Three, all labelled exactly "AI Data Analysis Tool", all external (new tab, and they say so), all outlined in
@@ -33,9 +39,29 @@ the logo's spectrum (`.hcdp-rainbow-border`, 1.5 px) rather than a solid portal 
 1. the sixth button of the landing page's sidebar (white, dark type, under the portal's five);
 2. ~~a tile on Climate Tools~~ — gone with the mirror (14 Oct): /tools is now HCDP's own Climate Tools page, exactly
    (its 12 tiles); `/tools/ai-data-analysis` stays a valid address and lands on that page with no tile ringed;
-3. "Analyze this map with AI" in the viewer's rail, above Share (and in the phone sheet's Dataset tab), whose
-   link asks "Analyze the <dataset> map for <date> (<island>)" with the view as `ctx`, recomputed on every change.
+3. ~~"Analyze this map with AI" in the viewer's rail~~ — FB4 (12 Nov 2026): replaced by **"Open in AI Data Analysis
+   Tool"** at the top right above the map (`viewer/ViewerAI.jsx`), which carries the map (`ctx`) and every setting
+   (`view`) with no question; the tool asks for sign-in first when needed.
 There is no entry in the header menu (item 12).
+
+## The viewer's AI row (FB4, the owner, 12 Nov 2026)
+"FB4 offer an AI summary that the user must click on (like any other page). Button must be small and out of the way on
+the map screen(s)/viewer. On Map viewer pages, we will remove the chat box at the top. Top right above the map also
+offer a "Open in AI Data Analysis Tool" and make sure the map and the currently filled parameters carry over (after the
+user signs in if they have not already)". This replaces the 18 Oct pick (answers inside Ask AI, with history) on the
+viewer; everything else about the viewer stays, the preview picture of 11 Nov included.
+- `/viewer/...` pages show no docked Ask AI bar (`App.jsx`); the phone viewer's floating bar has no Ask AI pill and the
+  full-screen map no mini Ask AI box. `/viewer` alone (the launcher) keeps the bar. The rail no longer asks for
+  follow-ups on each change (N4 A), since nothing shows them.
+- Above the map, one line (`viewer/ViewerAI.jsx`): "AI Overview ›" at the left, "Open in AI Data Analysis Tool" at the
+  right end. On a phone it is a 53 px strip under the header, above the map and the reading chips. It never sits on
+  the map, so it covers no map control.
+- The overview waits closed. The first click asks `/api/summary` with `intent: "viewer"` and an empty ask for the map
+  on screen (`summary.py`, `VIEWER_OVERVIEW_SYSTEM`, 20 s: `VIEWER_SUMMARY_TIMEOUT`); it is kept for the visit, so a
+  reopen costs nothing. A new map starts closed. A map reached through an Ask AI answer elsewhere shows that answer's
+  overview instead, also closed. No follow-ups (there is no Ask AI here). On failure: "No overview right now. Try
+  again later."; a new click tries again. Open, the overview shortens the map on desktop and lies over the map's top on
+  a phone, under the strip.
 
 ## The assistant's states (R1 picks A + D, 2026-10-08)
 - **inline** — on the landing page the assistant is the bar in the hero (56 px; QB-Q1 B, 13 Oct: an 18 px grey magnifier
@@ -72,8 +98,8 @@ There is no entry in the header menu (item 12).
   **reply strip** under the bar — the reply with "Also: a · b" for five seconds (hover/focus holds it; clicking it
   opens the dropdown) — shows only when no overview came (the call failed, timed out or returned nothing).
 - **panel** — the docked bar's dropdown: the latest reply, opened by clicking the strip or by a reply that has nowhere to
-  go; closed by Esc, a click outside, or the next navigation. On the viewer's pages (18 Oct) it is the Ask AI popup that
-  keeps the conversation — "The Ask AI popup on the viewer" below.
+  go; closed by Esc, a click outside, or the next navigation. On the viewer's pages (18 Oct) it was the Ask AI popup that
+  kept the conversation; since FB4 (12 Nov 2026) map viewer pages have no Ask AI at all — "The viewer's AI row" below.
 - **sheet** (phones, M2 A, 14 Oct) — below 768 px there is no dropdown: a tap on the docked bar (read-only there; it keeps
   its quiet follow-up ghost) opens the **Ask AI sheet** (`assistant/AskSheet.jsx`, rendered once by the shell): full width,
   two-thirds of the screen high, a grab handle, "Ask AI" with Start over and a 44 px ✕, the welcome line, the four
@@ -90,11 +116,9 @@ There is no entry in the header menu (item 12).
   text field raises the keyboard inside the tap (`primeKeyboard`) and the sheet's field takes it over.
 - There is no bottom-right pill or dock any more. Arriving on the landing page brings the conversation back
   into the hero bar. `/` focuses the bar anywhere.
-- **The hand-off** (T2 pick B): an analysis reply reads exactly "This is better answered by our AI data
-  analysis tool. Try it out here" with "here" the link, then "Opens in a new tab · your question comes with
-  you · sign in there with a code or an HCDP API key", then "Opening in 5 s · Stay here": after five seconds
-  the AI interface opens in a new tab by itself (a refused tab shows "Your browser blocked the new tab — open
-  it here"); "Stay here" cancels. Only the newest analysis reply counts down, once.
+- **The hand-off** (OS65, the owner, 12 Nov 2026; replaces T2 pick B): an analysis reply reads exactly "This is better
+  answered by our AI data analysis tool. Open here", with "Open here" the link (new tab, the question attached). Nothing
+  else: no note, no other pages under it, no countdown, and nothing opens by itself.
 - **The way back** (T4 pick A): opened with `?from=ai`, the site shows one line under the header — "You came
   from the AI data analysis tool · Return · ✕"; Return is history.back() when the referrer is the AI interface
   (else a visit to it), ✕ dismisses, nothing is stored, the strip goes on the next route change and the `from`
@@ -878,7 +902,7 @@ Rules: at most one `navigate` action; `open` is for external HCDP pages/tools; `
 request is data analysis (numbers, comparisons, computations, charts) — the assistant links to the AI
 interface and does not attempt analysis itself; its url is always built server-side in the hand-off shape
 above, and an analysis `reply` is always the fixed sentence "This is better answered by our AI data analysis
-tool. Try it out here" (the frontend renders "here" as the link and counts down five seconds). `alternatives` are always welcome (2–4). `minimize`
+tool. Open here" (the frontend renders "Open here" as the link; OS65: no countdown). `alternatives` are always welcome (2–4). `minimize`
 is true whenever a navigation happened. `info` answers a question about HCDP without navigating.
 `clarify` asks one short question — and, when the ask is genuinely ambiguous, carries `options` (the did-you-mean tiles
 above). The model may answer `off_topic` (the scope rule above); the response then carries

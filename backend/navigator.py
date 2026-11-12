@@ -102,9 +102,9 @@ DOWNLOAD_HINT_KEYS = ("product", "period", "start", "end", "extents", "event", "
 # The model may also answer "off_topic" (the scope guard, 13 Oct); normalize() turns it into the fixed info reply below.
 # And "papers" (FB3 C, 12 Nov 2026) with a "topic": the site searches the research archive itself (papers.py), no AI.
 MODEL_INTENTS = INTENTS | {"off_topic", "papers"}
-# The one sentence an analysis reply says (the assistant links "here"; the frontend renders the same words), so the
-# conversation history reads as the visitor saw it. T2 pick B, 2026-10-08.
-ANALYSIS_REPLY = "This is better answered by our AI data analysis tool. Try it out here"
+# The one sentence an analysis reply says (the frontend renders the same words, "Open here" as the link), so the
+# conversation history reads as the visitor saw it. OS65 (the owner, 12 Nov 2026): exactly this sentence, no countdown.
+ANALYSIS_REPLY = "This is better answered by our AI data analysis tool. Open here"
 # The scope guard's one reply (13 Oct; FB3 C, 12 Nov 2026: one plain sentence, no links): Ask AI helps with HCDP, the
 # HCDP website and related climate science, and nothing else.
 OFF_TOPIC_REPLY = "Ask AI can help with HCDP data, this website and related climate science."

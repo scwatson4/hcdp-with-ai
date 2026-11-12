@@ -36,6 +36,9 @@ function Shell() {
   const mode = useShellMode()
   const full = mode === 'map-full'
   const page = mode === 'page'
+  // FB4 (the owner, 12 Nov 2026): map viewer pages have no Ask AI box at the top; the map's own row carries the AI Overview
+  // and "Open in AI Data Analysis Tool" (viewer/ViewerAI.jsx). The launcher (/viewer) keeps the bar.
+  const viewerMap = pathname.startsWith('/viewer/')
   useScrollLock(!page)
   useStripOverlayOnLoad()
   // New page → top; the viewer's own URL changes (date, island…) keep the scroll position.
@@ -63,7 +66,7 @@ function Shell() {
       <div ref={stickyRef} className={cn('sticky top-0 z-40', full && 'hidden')} data-testid="sticky-header">
         <MaintenanceStrip />
         <SiteHeader />
-        {page && <AssistantBar />}
+        {page && !viewerMap && <AssistantBar />}
       </div>
       {!full && <ReturnStrip />}
       <main id="main" className="flex-1">

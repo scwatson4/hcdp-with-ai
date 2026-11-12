@@ -73,7 +73,6 @@ export const NARRATION = false
 export const THINKING_MS = 1400    // "Thinking…" this long without an answer → "Finding the right page…"
 export const WAIT_THINKING = 'Thinking…'
 export const WAIT_FINDING = 'Finding the right page…'
-export const WAIT_HANDOFF = 'Opening the AI data analysis tool…'
 export const opening = (title) => (title ? `Opening ${title}…` : 'Opening…')
 export const openingTab = (title) => (title ? `Opening ${title} in a new tab…` : 'Opening a new tab…')
 
@@ -87,10 +86,8 @@ const isViewerMap = (path) => {
   return Boolean(v && !v.error)
 }
 
-// T2 pick B (2026-10-08): an analysis reply counts down five seconds and then opens the AI
-// interface in a new tab by itself; "Stay here" cancels. Only the newest analysis reply counts,
-// and only once (keyed by the message's id).
-export const HANDOFF_SECONDS = 5
+// OS65 (the owner, 12 Nov 2026): an analysis reply is one sentence, "This is better answered by our AI data
+// analysis tool. Open here", with "Open here" the link. No countdown (T2 B is withdrawn) and nothing opens by itself.
 export const HOLD_MS = 700      // answer first: the reply shows under the hero bar this long
 export const TRAVEL_MS = 450    // then the bar rides up and docks under the header
 export const STRIP_MS = 5000    // the reply strip under the docked bar (hover/focus holds it)
@@ -154,27 +151,6 @@ export function AssistantProvider({ children }) {
   const travelling = travel.phase !== 'idle'
   const locStateRef = useRef(location.state)
   locStateRef.current = location.state
-
-  // ── the hand-off countdown: { id, href, remaining, status: 'counting' | 'opened' | 'blocked' | 'stayed' } ──
-  const [handoff, setHandoff] = useState(null)
-  const handoffTimer = useRef(null)
-  const clearHandoffTimer = () => { if (handoffTimer.current) { clearInterval(handoffTimer.current); handoffTimer.current = null } }
-  const startHandoff = useCallback((id, href) => {
-    clearHandoffTimer()
-    let remaining = HANDOFF_SECONDS
-    setHandoff({ id, href, remaining, status: 'counting' })
-    handoffTimer.current = setInterval(() => {
-      remaining -= 1
-      if (remaining > 0) { setHandoff((h) => (h && h.id === id ? { ...h, remaining } : h)); return }
-      clearHandoffTimer()
-      const ok = openNewTab(href)
-      setHandoff((h) => (h && h.id === id ? { ...h, remaining: 0, status: ok ? 'opened' : 'blocked' } : h))
-    }, 1000)
-  }, [])
-  /** "Stay here": the countdown stops and nothing opens. */
-  const stayHere = useCallback(() => { clearHandoffTimer(); setHandoff((h) => (h && h.status === 'counting' ? { ...h, status: 'stayed' } : h)) }, [])
-  /** The visitor opened the link by hand: no second tab. */
-  const settleHandoff = useCallback(() => { clearHandoffTimer(); setHandoff((h) => (h && h.status === 'counting' ? { ...h, status: 'opened' } : h)) }, [])
 
   // ── the reply strip under the docked bar ──
   const hideStrip = useCallback(() => { clearTimeout(timers.current.strip); timers.current.strip = null; setStrip(null) }, [])
@@ -344,7 +320,7 @@ export function AssistantProvider({ children }) {
       timers.current.travel = setTimeout(() => arrive(path, s), TRAVEL_MS)
     }, HOLD_MS)
   }, [arrive, clearTravel])
-  useEffect(() => () => { clearHandoffTimer(); clearTravel(); clearWaitTimers(); clearTimeout(timers.current.strip) }, [clearTravel, clearWaitTimers])
+  useEffect(() => () => { clearTravel(); clearWaitTimers(); clearTimeout(timers.current.strip) }, [clearTravel, clearWaitTimers])
 
   const context = useCallback(() => {
     const viewer = parseViewerPath(location.pathname, location.search)
@@ -389,7 +365,10 @@ export function AssistantProvider({ children }) {
       if (!res.ok && !(data && data.reply)) data = { intent: 'info', reply: `Something went wrong (${res.status}). Try again in a moment.`, actions: [], alternatives: [] }
       historyRef.current = [...historyRef.current, { role: 'user', content: q }, { role: 'assistant', content: data.reply || '' }]
       const actions = data.actions || []
-      const alternatives = data.alternatives || []
+      // OS65: the reply carries its link; a server that sent none gets one built here (the question attached)
+      if (data.intent === 'analysis' && !actions.some((a) => a.type === 'handoff' && a.url)) actions.push({ type: 'handoff', url: handoffUrl({ question: q, viewerPath: location.pathname }) })
+      // OS65: an analysis reply says its one sentence and nothing more (no other pages under it)
+      const alternatives = data.intent === 'analysis' ? [] : (data.alternatives || [])
       // External HCDP pages open now, in a new tab; the message keeps a link if the tab was blocked.
       for (const a of actions) if (a.type === 'open' && a.url) { if (!openNewTab(a.url)) a.blocked = true }
       if (!actions.some((a) => a.type === 'navigate')) { const op = actions.find((a) => a.type === 'open' && a.url); if (op) noteNavigation(op.url) }
@@ -408,7 +387,6 @@ export function AssistantProvider({ children }) {
       // 13 Oct (D1): a data ask carries a download offer for the page it opens (the OfferCard on /data/api); any other answer clears it.
       if (data.intent === 'download' && data.download && nav) noteDownload(id, data.download, nav.path)
       else clearDownload()
-      if (data.intent === 'analysis') startHandoff(id, actions.find((a) => a.type === 'handoff')?.url || handoffUrl({ question: q, viewerPath: location.pathname }))
       const onLanding = location.pathname === '/' && !opts.docked   // sent from the scroll-docked bar: go at once, like an inner page
       if (nav) {
         const s = { id, reply: data.reply || '', alternatives: alternatives.slice(0, 2) }
@@ -417,7 +395,8 @@ export function AssistantProvider({ children }) {
         if (onLanding) beginTravel(nav.path, s)   // answer first, then the bar rides up
         else arrive(nav.path, s, { inPlace: Boolean(opts.inPlace), keepPopup: fromViewer })   // already docked: go now; the summary (or, failing that, the strip) explains
       } else if (data.intent === 'analysis') {
-        holdLine(WAIT_HANDOFF, () => { if (!onLanding) setMode('panel') })   // one hold, then the card with its countdown
+        endWait()   // OS65: the card is the answer; its "Open here" opens the tool only when clicked
+        if (!onLanding) setMode('panel')
       } else if (opened) {
         holdLine(openingTab(destination?.title), () => { if (!onLanding) setMode('panel') })
       } else {
@@ -432,7 +411,7 @@ export function AssistantProvider({ children }) {
       setMessages((m) => [...m, { id: fid, role: 'assistant', content: failed }])
       patchLog(lkey, { pending: false, mid: fid, reply: failed, intent: 'info', actions: [], alternatives: [] })
     } finally { setBusy(false); narrateAbort.current?.abort(); narrateAbort.current = null }
-  }, [busy, travelling, context, startHandoff, beginTravel, arrive, location.pathname, requestSummary, setSummary, hideStrip, startWait, endWait, holdLine, noteNavigation, pushLog, patchLog])
+  }, [busy, travelling, context, beginTravel, arrive, location.pathname, requestSummary, setSummary, hideStrip, startWait, endWait, holdLine, noteNavigation, pushLog, patchLog])
 
   /** R6 D / R5 C: the visitor chose a catalogued place themselves (a typeahead row, a did-you-mean tile): no AI call.
    *  `target` is { title, path | url } (a url starting with "/" counts as a path). The wait line says "Opening {title}…"
@@ -479,7 +458,7 @@ export function AssistantProvider({ children }) {
   // conversation; the logo's reset of the landing page (item 13) passes { keepHistory: true } and leaves it for the visit.
   const reset = useCallback((opts) => {
     historyRef.current = []
-    clearHandoffTimer(); setHandoff(null); clearTravel(); setTravel({ phase: 'idle', path: null }); hideStrip(); endWait()
+    clearTravel(); setTravel({ phase: 'idle', path: null }); hideStrip(); endWait()
     dismissSummary(); setFollowupsState({}); clearDownload()
     if (!(opts && opts.keepHistory === true)) setLog(() => [])
     setMessages([WELCOME]); setMode(location.pathname === '/' ? 'inline' : 'dock'); setEpoch((n) => n + 1)
@@ -530,9 +509,9 @@ export function AssistantProvider({ children }) {
   const waitLine = wait ? (NARRATION && busy && narration ? narration : wait) : null
   const value = useMemo(() => ({
     messages, log, mode, busy, travelling, travel, strip, wait: waitLine, heroOut, setHeroOut, epoch, send, choose, open, minimize, setMode, reset,
-    handoff, stayHere, settleHandoff, holdStrip, releaseStrip, hideStrip,
+    holdStrip, releaseStrip, hideStrip,
     summary, dismissSummary, followups, followupsFor, setFollowups, reportWrongPage, noteNavigation, wasAssistantNavigation, chipTemplate, pickChip,
-  }), [messages, log, mode, busy, travelling, travel, strip, waitLine, heroOut, epoch, send, choose, open, minimize, reset, handoff, stayHere, settleHandoff, holdStrip, releaseStrip, hideStrip,
+  }), [messages, log, mode, busy, travelling, travel, strip, waitLine, heroOut, epoch, send, choose, open, minimize, reset, holdStrip, releaseStrip, hideStrip,
     summary, dismissSummary, followups, followupsFor, setFollowups, reportWrongPage, noteNavigation, wasAssistantNavigation, chipTemplate, pickChip])
   return (
     <Ctx.Provider value={value}>

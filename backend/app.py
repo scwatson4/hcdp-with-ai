@@ -86,7 +86,10 @@ HCDP_API_BASE = os.environ.get("HCDP_API_BASE", "https://api.hcdp.ikewai.org").r
 HCDP_TOKEN = os.environ.get("HCDP_API_TOKEN", "")
 CACHE_DIR = Path(os.environ.get("RASTER_CACHE_DIR", ROOT / "cache"))
 DIST = Path(os.environ.get("FRONTEND_DIST", ROOT.parent / "frontend" / "dist"))
-AI_INTERFACE_URL = os.environ.get("AI_INTERFACE_URL", "https://hcdp-ai-interface.cis251375.projects.jetstream-cloud.org")
+AI_INTERFACE_URL = (os.environ.get("AI_INTERFACE_URL") or "https://hcdp-ai-interface.cis251375.projects.jetstream-cloud.org").rstrip("/")
+# FB4 (12 Nov 2026): the AI data analysis tool's address is one setting. The server's hand-off links use it, and every
+# index.html carries it as <meta name="hcdp-ai-interface">, which the frontend reads (site/handoff.js), so a preview
+# can point at another copy of the tool without a new build.
 # The public host (Caddy's site address, e.g. hcdp-with-ai.cis251375.projects.jetstream-cloud.org) for absolute links in
 # og/canonical tags and short links; when unset the request's Host header is used.
 SITE_ADDRESS = os.environ.get("SITE_ADDRESS", "")
@@ -1590,7 +1593,21 @@ def _mirrored_head(html: str, path: str) -> str:
     return html.replace("</head>", f'<link rel="canonical" href="{e(head["canonical"])}" /></head>', 1)
 
 
+def ai_interface_meta(html: str) -> str:
+    """index.html with the AI data analysis tool's address as <meta name="hcdp-ai-interface"> (FB4): only an http(s)
+    address is written; anything else leaves the page as it is and the frontend keeps its built-in address."""
+    u = urlparse(AI_INTERFACE_URL)
+    if u.scheme not in ("http", "https") or not u.netloc or 'name="hcdp-ai-interface"' in html:
+        return html
+    tag = f'<meta name="hcdp-ai-interface" content="{htmlmod.escape(AI_INTERFACE_URL, quote=True)}" />'
+    return html.replace("</head>", f"{tag}</head>", 1)
+
+
 def index_html_for(path: str, host: str | None = None) -> str:
+    return ai_interface_meta(_index_html_for(path, host))
+
+
+def _index_html_for(path: str, host: str | None = None) -> str:
     """index.html with a title and description that describe a viewer deep link, so a pasted link previews as
     'Rainfall, September 7, 2026, Kauaʻi' instead of the generic site title — plus the canonical link, og:url/og:image
     (the /api/og.png card) and Twitter card tags. An alias spelling previews as its canonical form."""

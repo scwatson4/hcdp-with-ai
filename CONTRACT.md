@@ -718,9 +718,7 @@ the shell, `FeedbackLayer` at its end); `AISummary.jsx` and `AssistantPanel.jsx`
   Questions lose e-mail and IP addresses and token-like strings; outside addresses keep host and path only. Nothing is sent
   under Global Privacy Control or Do Not Track. Rows older than `JOURNEYS_RETENTION_DAYS` (default 90, 1 to 365) are deleted
   at start-up and at most hourly after. `JOURNEYS_RECORDING=0` turns recording off: `GET /api/events/config` →
-  `{recording: false}`, the browser sends nothing, the endpoint stores nothing, the notice is hidden.
-- **The notice.** One line in the footer's copyright bar while recording is on: "Visits and Ask AI questions are recorded,
-  with no name or IP address, and deleted after 90 days."
+  `{recording: false}`, the browser sends nothing, the endpoint stores nothing. No notice on the site (the owner, 12 Nov 2026).
 - **The admin page** `/admin/journeys` (the admin key as for /admin/feedback; linked from that page): the period (24 hours,
   7, 30, 90 days), "Only visits with a dead end", the totals, the top questions and destinations, and one card per visit
   (when, how long, phone or wide, pages, questions, downloads, dead ends) that opens into its timeline. Dead ends: page not

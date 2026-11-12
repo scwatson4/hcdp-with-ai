@@ -13,8 +13,7 @@ Privacy is part of the design:
 - Questions are stored as typed, with e-mail addresses, IP addresses and token-like strings replaced. Addresses outside
   the site keep their host and path only (no query, no fragment).
 - Rows older than JOURNEYS_RETENTION_DAYS (default 90) are deleted: at start-up and then at most once an hour.
-- JOURNEYS_RECORDING=0 turns recording off: the endpoint stores nothing, the browser sends nothing, and the site's
-  one-line notice is not shown.
+- JOURNEYS_RECORDING=0 turns recording off: the endpoint stores nothing and the browser sends nothing.
 
 SQLite at EVENTS_DB (/app/state/events.sqlite in the container, next to the feedback store on the feedback_data
 volume; backend/cache/events.sqlite in development). One short-lived connection per call behind a lock.

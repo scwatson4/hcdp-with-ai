@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-import { JourneyNotice } from './JourneyRecorder'
 
 // The portal's own footer (13 Oct): a black band headed HOW TO CITE with the NSF and Hawaiʻi EPSCoR logos, the
 // support statement in the portal's exact words, and the WRRC logo; then the copyright bar. Nothing else.
@@ -25,7 +24,7 @@ export default function SiteFooter() {
         </div>
       </div>
       {/* M2 A (14 Oct): on phones the page ends with room under the last line, so the fixed Back-to-top button never covers it. */}
-      <div className="bg-[#1b1b1b] px-4 py-5 text-center text-[16px] text-white/70 max-md:pb-[4.75rem]" data-testid="copyright">Copyright © {year} Hawaiʻi Climate Data Portal<JourneyNotice /></div>
+      <div className="bg-[#1b1b1b] px-4 py-5 text-center text-[16px] text-white/70 max-md:pb-[4.75rem]" data-testid="copyright">Copyright © {year} Hawaiʻi Climate Data Portal</div>
     </footer>
   )
 }

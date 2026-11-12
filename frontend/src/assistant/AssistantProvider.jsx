@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useLocation, useNavigate } from 'react-router-dom'
 import { canonicalize, parseViewerPath } from '../viewer/urlGrammar'
 import { handoffUrl } from '../site/handoff'
+import { FIXED_FOLLOWUPS, cleanPapers } from './PaperList'
 import { clearDownload, currentDownload, noteDownload } from '../download/downloadStore'
 import TravelProxy from './TravelProxy'
 import { shortTitle } from './localMatch'
@@ -185,7 +186,9 @@ export function AssistantProvider({ children }) {
   /** Remember the follow-up asks for an address (pathname + search). `source` says who made them: the summary call,
    *  or (reserved) a per-view regeneration. An empty list forgets the address. */
   const setFollowups = useCallback((key, list, { source = 'summary' } = {}) => {
-    const clean = (Array.isArray(list) ? list : []).filter((f) => typeof f === 'string' && f.trim()).map((f) => f.trim()).slice(0, MAX_FOLLOWUPS)
+    // FB3 C: a page with fixed asks (the Library's paper searches) keeps them, whoever wrote the others
+    const fixed = FIXED_FOLLOWUPS[String(key).split('?')[0]]
+    const clean = (fixed || (Array.isArray(list) ? list : [])).filter((f) => typeof f === 'string' && f.trim()).map((f) => f.trim()).slice(0, MAX_FOLLOWUPS)
     setFollowupsState((m) => {
       const next = { ...m }
       if (!clean.length) { delete next[key]; return next }
@@ -202,7 +205,7 @@ export function AssistantProvider({ children }) {
     if (exact) return exact.list
     let best = null
     for (const [k, v] of Object.entries(followups)) if (k.split('?')[0] === pathname && (!best || v.at > best.at)) best = v
-    return best ? best.list : null
+    return best ? best.list : (FIXED_FOLLOWUPS[pathname] || null)
   }, [followups])
 
   /** N4 A: whether the assistant itself opened this viewer address (its overview carries the follow-ups then), alias
@@ -397,9 +400,10 @@ export function AssistantProvider({ children }) {
       const destination = data.destination && typeof data.destination === 'object' ? data.destination : null
       const id = nextId()
       const fallback = data.fallback === true   // V3-N18 C: keyword matches from the server, not an AI answer
+      const papers = data.intent === 'papers' ? cleanPapers(data.papers) : null   // FB3 C: the paper list under the bar
       track('answer', { path: askedFrom, to: nav ? nav.path : (opened ? opened.url : null), intent: data.off_topic ? 'off_topic' : data.intent, fallback, ms: Date.now() - t0 })
-      setMessages((m) => [...m, { id, role: 'assistant', content: data.reply || '', intent: data.intent, actions, alternatives, options: data.options, ...(fallback ? { fallback } : {}) }])
-      patchLog(lkey, { pending: false, mid: id, reply: data.reply || '', intent: data.intent, actions, alternatives, options: Array.isArray(data.options) ? data.options : undefined, ...(fallback ? { fallback } : {}),
+      setMessages((m) => [...m, { id, role: 'assistant', content: data.reply || '', intent: data.intent, actions, alternatives, options: data.options, ...(fallback ? { fallback } : {}), ...(papers ? { papers } : {}) }])
+      patchLog(lkey, { pending: false, mid: id, reply: data.reply || '', intent: data.intent, actions, alternatives, options: Array.isArray(data.options) ? data.options : undefined, ...(fallback ? { fallback } : {}), ...(papers ? { papers } : {}),
         path: nav ? nav.path : null, overview: nav && !data.off_topic ? { status: 'pending' } : null })
       // 13 Oct (D1): a data ask carries a download offer for the page it opens (the OfferCard on /data/api); any other answer clears it.
       if (data.intent === 'download' && data.download && nav) noteDownload(id, data.download, nav.path)

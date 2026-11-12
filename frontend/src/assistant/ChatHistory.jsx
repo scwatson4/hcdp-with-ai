@@ -5,6 +5,7 @@ import { PAGE_LOAD, useAssistant } from './AssistantProvider'
 import { HandoffReply, KeywordTag } from './AssistantPanel'
 import { SummaryBlock } from './AISummary'
 import TileChoice from './TileChoice'
+import PaperList from './PaperList'
 import { AnswerFeedback } from '../feedback/Thumbs'
 import { cn } from '../lib/utils'
 
@@ -65,6 +66,7 @@ function Exchange({ x, open, onToggle }) {
               <div key={j} className="mt-2"><a className="inline-flex items-center gap-1 rounded-md border border-border bg-canvas px-2.5 py-1 text-xs font-medium hover:border-foreground [@media(pointer:coarse)]:min-h-11" href={a.url} target="_blank" rel="noopener noreferrer">{a.blocked ? 'Your browser blocked the new tab — open it here' : 'Opened in a new tab — open again'} <ExternalLink className="h-3 w-3" aria-hidden="true" /></a></div>
             ))}
             {tiles && <TileChoice options={x.options} onChoose={(o) => choose(o, { ask: x.ask || '', echoAsk: false, docked: true })} />}
+            {x.papers && <PaperList papers={x.papers} />}
             {!tiles && m.alternatives.length > 0 && (
               <div className="mt-1.5 text-xs text-subtle" data-testid="chat-also">Also: {m.alternatives.slice(0, 3).map((a, j) => (
                 <span key={j}>{j > 0 && ' · '}{a.url?.startsWith('/') ? <Link to={a.url} className="underline underline-offset-2 hover:text-foreground">{a.title}</Link> : <a href={a.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">{a.title}</a>}</span>

@@ -1248,13 +1248,13 @@
    "title": "Library (publications)",
    "url": "https://www.hawaii.edu/climate-data-portal/publications-list/",
    "internal_path": "/library",
-   "summary": "HCDP's reference library of peer-reviewed articles and technical reports on Hawaiʻi's climate (400+), browsable and searchable (Publications Search page); authors can send missing PDFs to hcdp@hawaii.edu.",
+   "summary": "HCDP's reference library: 1,388 items (753 research papers, reports and cultural resources, and 635 NOAA/NWS monthly precipitation summaries), browsable and searchable; Ask AI can search the papers by topic; authors can send missing PDFs to hcdp@hawaii.edu.",
    "when_to_use": "The visitor wants scientific papers or reports about Hawaiʻi's climate, rainfall, drought or related research.",
    "example_queries": [
-    "papers about Hawaii rainfall",
-    "climate research publications Hawaii",
-    "library of drought studies",
-    "find a paper on trade wind inversion"
+    "Find papers about the trade wind inversion",
+    "Are there any studies on drought in Hawaii?",
+    "What research is there on rainfall trends in Hawaii?",
+    "Take me to the HCDP Library"
    ],
    "region": "hawaii",
    "dates": null,

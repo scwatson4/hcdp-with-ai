@@ -316,7 +316,8 @@ class SummaryLLM:
 
 PLANNER_SYSTEM = (
     "You plan an HCDP data download for a visitor of the Hawaiʻi Climate Data Portal website (the AI-prepared download, "
-    "13 Oct). You are given the visitor's ask (sometimes with an extra wish, the navigator's hints or the items planned so far), "
+    "13 Oct). You are given the visitor's ask (sometimes with an extra wish, the navigator's hints, the items planned so far, or a "
+    "CONFIRMED DESCRIPTION: your earlier reading as the visitor edited it, which is the request now), "
     "today's date in Hawaiʻi, the PRODUCTS HCDP's export can package — each with its periods, files, extents, station data and "
     "the published date range — and the storms in the site's catalog.\n"
     "Answer with ONLY a JSON object:\n"
@@ -336,9 +337,13 @@ PLANNER_SYSTEM = (
     "one period per item; ids are short lowercase slugs, unique.\n"
     "3. ticked: what most people asking this want first — the main map files and the matching station data. Unticked: context they "
     "may also want — standard error or anomaly maps, unfilled station data, a wider window, statewide instead of one island. Keep "
-    "items small: a direct download holds at most 150 files, so prefer one island and the shortest window that answers the ask.\n"
+    "items small: a direct download holds at most 150 files, so prefer one island and the shortest window that answers the ask "
+    "(an ask for everything or for a whole year is answered in full all the same: a larger package is emailed).\n"
     "4. Dates: a storm → its catalogued dates, daily period; a month named → that month, monthly period (a daily item for that month "
-    "may be unticked context); 'this year' → monthly from January; a vague ask → the last complete month. Dates must lie inside the "
+    "may be unticked context); 'this year' or 'all of 2026' → monthly from January of that year to the last published month; "
+    "'all', 'all possible', 'everything', 'the whole record', 'every year' → the product's WHOLE published range, from its first "
+    "published date to its last, monthly maps and station data ticked and the daily record unticked (never shrink such an ask to "
+    "one month; say in the reading that it is a large package that HCDP emails); a vague ask → the last complete month. Dates must lie inside the "
     "product's published range: a date after the last published one does not exist yet — stop at the last published date and say "
     "so in the reading. Daily dates are YYYY-MM-DD, monthly YYYY-MM.\n"
     "5. place: the island or county the ask names (Kauaʻi, Oʻahu, Maui, Molokaʻi, Lānaʻi, Hawaiʻi Island) or null; extents use "
@@ -386,7 +391,39 @@ class PlannerLLM:
             dict(model=model, messages=msgs),
         ]
 
-    def complete(self, system: str, user: str) -> dict | None:
+    def _answer(self, kw: dict, on_first_token, t0: float):
+        """(text, usage) for one request. With `on_first_token` the answer is streamed and the callback runs once, when
+        the model starts writing its plan (12 Nov: the page then moves from "Determining what data you need..." to
+        "Preparing your data..."). The stream as a whole may take three times the timeout: the timeout guards each wait."""
+        if on_first_token is None:
+            resp = self._client.chat.completions.create(**kw)
+            return resp.choices[0].message.content or "", getattr(resp, "usage", None)
+        parts, usage, told = [], None, False
+        stream = self._client.chat.completions.create(**kw, stream=True)
+        try:
+            for chunk in stream:
+                if getattr(chunk, "usage", None) is not None:
+                    usage = chunk.usage
+                for choice in getattr(chunk, "choices", None) or []:
+                    piece = getattr(getattr(choice, "delta", None), "content", None)
+                    if not piece:
+                        continue
+                    if not told:
+                        told = True
+                        try:
+                            on_first_token()
+                        except Exception:  # noqa: BLE001 - the stage line is a courtesy
+                            pass
+                    parts.append(piece)
+                if time.monotonic() - t0 > self.timeout * 3:
+                    raise TimeoutError("the plan took too long to write")
+        finally:
+            close = getattr(stream, "close", None)
+            if callable(close):
+                close()
+        return "".join(parts), usage
+
+    def complete(self, system: str, user: str, on_first_token=None) -> dict | None:
         if not self._client or not (user or "").strip():
             return None
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user.strip()[:12000]}]
@@ -396,15 +433,14 @@ class PlannerLLM:
         for model in [m for m in (self.model, self.fallback_model) if m]:
             for kw in self._attempts(model, msgs):
                 try:
-                    resp = self._client.chat.completions.create(**kw)
+                    text, u = self._answer(kw, on_first_token, t0)
                     self.stats["last_ms"] = int((time.monotonic() - t0) * 1000)
                     self.stats["last_model"] = model
-                    u = getattr(resp, "usage", None)
                     if u is not None:
                         details = getattr(u, "completion_tokens_details", None)
                         self.stats["last_usage"] = {"prompt_tokens": u.prompt_tokens, "completion_tokens": u.completion_tokens,
                                                     "reasoning_tokens": getattr(details, "reasoning_tokens", None)}
-                    out = parse_json(resp.choices[0].message.content or "")
+                    out = parse_json(text)
                     self.stats["last_error"] = None
                     return out
                 except Exception as e:  # noqa: BLE001 - a 400 drops a parameter; a 404 tries the fallback model; anything else gives up

@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from urllib.parse import unquote
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -220,3 +221,31 @@ def test_export_rate_limits_are_per_client_and_harder_for_email(client):
     assert r.status_code == 429 and "emailed" in r.json()["detail"]
     assert client.post("/api/export/email", json={**RAIN, "email": "ikaika@example.edu"}).status_code == 202
     assert client.post("/api/export/email", json={**RAIN, "email": "ikaika@example.edu"}).status_code == 429
+
+
+# ----- 12 Nov 2026: the form's request is checked against HCDP's listing first ---------------------------------------------
+LIST_ROOT = "https://ikeauth.its.hawaii.edu/files/v2/download/public/system/ikewai-annotated-data/HCDP/production/rainfall/new/month"
+
+
+@respx.mock
+def test_instant_download_says_what_is_not_published_and_never_sends_an_empty_zip(client):
+    one = {"dataset": "rainfall", "period": "month", "start": "2026-09", "end": "2026-09", "extents": ["statewide"], "files": ["data_map", "se"], "station_files": []}
+    # HCDP has the map and its metadata, not the standard-error map: the zip comes, with the exact count and the gap named
+    listing = respx.get(f"{BASE}/files/production/list").mock(return_value=httpx.Response(200, json=[
+        f"{LIST_ROOT}/statewide/data_map/2026/rainfall_new_month_statewide_data_map_2026_09.tif", f"{LIST_ROOT}/statewide/metadata/2026/rainfall_new_month_statewide_metadata_2026_09.txt"]))
+    respx.post(f"{BASE}/genzip/instant/content").mock(return_value=httpx.Response(200, content=b"PK\x03\x04zip-bytes"))
+    r = client.post("/api/export/instant", json=one)
+    assert r.status_code == 200 and r.headers["x-hcdp-files"] == "2" and listing.called
+    assert unquote(r.headers["x-hcdp-missing"]) == "Not in the package, because HCDP has not published them: Standard error map (Sep 2026)."
+    # nothing published at all: a plain sentence, and HCDP's packager is never asked
+    respx.get(f"{BASE}/files/production/list").mock(return_value=httpx.Response(200, json=[]))
+    packager = respx.post(f"{BASE}/genzip/instant/content").mock(return_value=httpx.Response(200, content=b""))
+    asked = packager.call_count
+    r = client.post("/api/export/instant", json={**one, "start": "2026-12", "end": "2026-12"})
+    assert r.status_code == 404 and r.json()["detail"].startswith("HCDP has not published any of these files: rainfall by month, Dec 2026.") and packager.call_count == asked
+    r = client.post("/api/export/email", json={**one, "start": "2026-12", "end": "2026-12", "email": "ikaika@example.edu"})
+    assert r.status_code == 404
+    # the listing does not answer and HCDP sends an empty body: still a plain sentence, never an empty download
+    respx.get(f"{BASE}/files/production/list").mock(return_value=httpx.Response(500))
+    r = client.post("/api/export/instant", json={**one, "start": "2026-12", "end": "2026-12"})
+    assert r.status_code == 404 and "not published" in r.json()["detail"] and packager.call_count == asked + 1

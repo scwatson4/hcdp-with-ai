@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import inspect
 import json
 import re
 import tempfile
@@ -33,7 +34,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from export import (ANONYMOUS_EMAIL, EMAIL_MAX_FILES, EXTENT_CODES, INSTANT_MAX_FILES, PRODUCT_BY_ID, PRODUCTS, ExportError,
-                    options as export_options, package_group, periods_between, valid_email, validate as export_validate)
+                    options as export_options, package_group, periods_between, valid_email, validate as export_validate, _GRID_FILES, _STATION_FILES)
 from llm import PLANNER_SYSTEM
 from navigator import DATASETS, DATASET_ALIASES, EXTENT_ALIASES, EXTENTS, canonical_viewer_path, describe_view, parse_viewer_path
 from summary import clean_text
@@ -44,6 +45,8 @@ GROUP_LABELS = {"grid": "Gridded maps", "station": "Station data", "report": "Fr
 MAX_ITEMS = 8
 MAX_REPORT_LINKS = 3
 MAX_READING_WORDS = 120
+MAX_DESCRIPTION_CHARS = 1500       # the reading as the visitor edited it ("Confirm the data you are requesting", 12 Nov)
+MAX_FOLLOWUPS = 2
 MAX_WHY_CHARS = 160
 LIST_TTL = 600                     # the HCDP file listing is cached this long (seconds)
 LIST_CONCURRENCY = 4
@@ -379,6 +382,69 @@ def default_reading(ask: str, items: list[dict], event: str | None, place: str |
     return " ".join(bits)
 
 
+# ----- what to ask next (the owner, 12 Nov 2026) -----------------------------------------------------------------------------
+# Under the reading the Prepare box offers two requests one click away and a sentence with a blank: "Give me rainfall data
+# for Big Island for all of 2026", "Give me all possible rainfall data for Big Island", "Give me ____ for Big Island". They are
+# built here from the plan, never by the model, and repeat the place in the visitor's own words when the ask named one.
+_PLACE_WORDS = (
+    (r"big island", "Big Island"), (r"hawai[ʻ'’`]?i island|island of hawai[ʻ'’`]?i", "Hawaiʻi Island"),
+    (r"o[ʻ'’`]?ahu", "Oʻahu"), (r"honolulu", "Honolulu"), (r"maui county", "Maui County"), (r"maui", "Maui"),
+    (r"moloka[ʻ'’`]?i", "Molokaʻi"), (r"l[aā]na[ʻ'’`]?i", "Lānaʻi"), (r"kaua[ʻ'’`]?i", "Kauaʻi"),
+)
+_MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def place_words(ask: str, plan: dict) -> str | None:
+    """The place the suggestions name: the visitor's own words for it when the ask has them, else the plan's place, else the
+    first island of the plan; None for a statewide plan."""
+    low = (ask or "").lower()
+    for pattern, words in _PLACE_WORDS:
+        if re.search(rf"\b(?:{pattern})\b", low):
+            return words
+    place = clean_text(plan.get("place"))[:40] if plan.get("place") else ""
+    if place and place.lower() not in ("statewide", "hawaiʻi", "hawaii", "state of hawaiʻi"):
+        return place
+    for it in plan.get("items") or []:
+        for e in it.get("extents") or []:
+            if e != "statewide" and e in EXTENT_LABELS:
+                return EXTENT_LABELS[e]
+    return None
+
+
+def subject_words(plan: dict) -> str:
+    """"rainfall data" or "temperature data", from the first ticked data item (else the first)."""
+    data = [i for i in plan.get("items") or [] if i.get("group") in ("grid", "station")]
+    lead = next((i for i in data if i.get("ticked")), data[0] if data else None)
+    product = str((lead or {}).get("product") or "")
+    return "temperature data" if product.startswith("temperature") else "rainfall data"
+
+
+def suggestions(plan: dict, ask: str) -> dict:
+    """{"followups": [up to two whole requests], "fill": {"before": "Give me", "after": "for Big Island"}} for a plan with data
+    items; {} otherwise. The first request widens the period (a day or a storm to its month, a month to its year, a year to
+    the last five), the second asks for everything; neither repeats the ask."""
+    data = [i for i in plan.get("items") or [] if i.get("group") in ("grid", "station")]
+    if not data:
+        return {}
+    subject = subject_words(plan)
+    place = place_words(ask, plan)
+    where = f" for {place}" if place else ""
+    lead = next((i for i in data if i.get("ticked")), data[0])
+    start, end, period = str(lead.get("start") or ""), str(lead.get("end") or ""), lead.get("period")
+    year = end[:4]
+    wider = None
+    if period == "day" and len(end) >= 7 and end[5:7].isdigit() and 1 <= int(end[5:7]) <= 12:
+        wider = f"Give me {subject}{where} for all of {_MONTH_NAMES[int(end[5:7]) - 1]} {year}"
+    elif period == "month" and year.isdigit():
+        months = len(dates_between(start, end, "month")) if start and end else 1
+        whole_year = start[:4] == year and start[5:7] == "01" and months >= 2
+        wider = f"Give me {subject}{where} for the last five years" if (months >= 12 or whole_year) else f"Give me {subject}{where} for all of {year}"
+    everything = f"Give me all possible {subject}{where}"
+    same = lambda a, b: re.sub(r"[^a-z0-9]+", " ", a.lower()).strip() == re.sub(r"[^a-z0-9]+", " ", b.lower()).strip()  # noqa: E731
+    out = [t for t in (wider, everything) if t and not same(t, ask or "")]
+    return {"followups": out[:MAX_FOLLOWUPS], "fill": {"before": "Give me", "after": where.strip()}}
+
+
 def trim_words(text: str, limit: int) -> str:
     words = text.split()
     return text if len(words) <= limit else " ".join(words[:limit]).rstrip(",;:") + "…"
@@ -454,7 +520,8 @@ class DownloadPlanner:
             lines.append(f"- {e['id']}: {e.get('title', '')} — {d.get('start')} → {d.get('end') or 'ongoing'}; islands: {islands}; {clean_text(e.get('summary'))[:220]}")
         return "\n".join(lines)
 
-    def user_message(self, ask: str, ranges: dict | None, hints: dict | None = None, extra: str = "", previous: list | None = None, context: dict | None = None) -> str:
+    def user_message(self, ask: str, ranges: dict | None, hints: dict | None = None, extra: str = "", previous: list | None = None, context: dict | None = None,
+                     description: str = "") -> str:
         today = self.today()
         parts = [f"Today in Hawaiʻi: {today.isoformat()} (daily maps usually run to one or two days ago; monthly maps to the last complete month).",
                  "PRODUCTS HCDP CAN PACKAGE (the only products you may use):", self.products_text(ranges),
@@ -471,14 +538,25 @@ class DownloadPlanner:
         parts.append(f"VISITOR'S ASK: {clean_text(ask)[:500]}")
         if extra:
             parts.append(f"EXTRA WISH (something else the visitor wants in the package): {clean_text(extra)[:300]}")
+        if description:
+            parts.append("CONFIRMED DESCRIPTION (the visitor read your earlier reading of the ask, edited it and submitted it; it now says what "
+                         "they want and replaces the ask wherever the two differ; plan exactly what it says and write the reading to match): "
+                         + clean_text(description)[:MAX_DESCRIPTION_CHARS])
         return "\n".join(parts)
 
     # ----- the plan ---------------------------------------------------------
-    def plan(self, ask: str, ranges: dict | None = None, hints: dict | None = None, extra: str = "", previous: list | None = None, context: dict | None = None) -> dict | None:
-        """The model's plan, validated; None when the model is not configured or did not answer."""
+    def plan(self, ask: str, ranges: dict | None = None, hints: dict | None = None, extra: str = "", previous: list | None = None, context: dict | None = None,
+             description: str = "", on_first_token=None) -> dict | None:
+        """The model's plan, validated; None when the model is not configured or did not answer. `description` is the reading
+        as the visitor edited and submitted it (12 Nov): the plan then follows it. `on_first_token` runs once, when the
+        model starts writing the plan (a model client that cannot say so simply never calls it)."""
         if self.llm is None or not getattr(self.llm, "configured", False):
             return None
-        raw = self.llm.complete(PLANNER_SYSTEM, self.user_message(ask, ranges, hints, extra, previous, context))
+        message = self.user_message(ask, ranges, hints, extra, previous, context, description)
+        if on_first_token is not None and "on_first_token" in inspect.signature(self.llm.complete).parameters:
+            raw = self.llm.complete(PLANNER_SYSTEM, message, on_first_token=on_first_token)
+        else:
+            raw = self.llm.complete(PLANNER_SYSTEM, message)
         if not isinstance(raw, dict):
             return None
         return self.normalize(raw, ask, ranges, previous)
@@ -658,6 +736,62 @@ def apply_listing(item: dict, links: list[str] | None, ranges: dict | None = Non
     except ExportError:
         pass
     return it
+
+
+# ----- the Export form's request against HCDP's listing (12 Nov 2026) --------------------------------------------------------
+# The form offers every file kind a product has, but HCDP has not published every kind for every date (on 12 Nov 2026 the
+# monthly temperature standard-error maps stop before 2026, and a month not yet published has nothing). HCDP's packager
+# answers 200 either way, with the file left out or with an empty body. So the form's request is checked first.
+
+def _gap_phrase(label: str, gone: list[str], expected: list[str], period: str) -> str:
+    if len(gone) >= len(expected):
+        return f"{label} ({fmt_span(expected[0], expected[-1], period)})"
+    contiguous = dates_between(gone[0], gone[-1], period) == gone
+    where = f", {fmt_span(gone[0], gone[-1], period)}" if contiguous else ""
+    return f"{label} ({len(gone)} of {len(expected)} {_period_noun(period, True)}{where})"
+
+
+def listing_gaps(req: dict, links: list[str] | None) -> dict | None:
+    """An Export form request (export.validate's `req`) against HCDP's file listing: {"listed": how many files HCDP has
+    for it, "missing": [each ticked kind that is not published, with its dates], "text": one sentence naming them, ''
+    when nothing is missing}. None when the listing did not answer: the package is then sent unchecked."""
+    if links is None:
+        return None
+    period = req["period"]
+    expected = dates_between(req["start"], req["end"], period)
+    grid: dict[tuple[str, str], set[str]] = {}
+    station: dict[str, set[str]] = {}
+    for link in links:
+        p = parse_link(str(link))
+        if not p:
+            continue
+        segs = str(link).split("/")
+        if p["ext"] == "csv":
+            fill = "raw" if "raw" in segs else ("partial" if "partial" in segs else None)
+            if fill:
+                station.setdefault(fill, set()).add(p["date"])
+        elif p["tag"] and p["extent"]:
+            grid.setdefault((p["tag"], p["extent"]), set()).add(p["date"])
+    what = req["product"]["what"]
+    missing = []
+    for tag in req["grid_files"]:
+        gone = sorted({d for e in req["extents"] for d in expected if d not in grid.get((tag, e), set())})
+        if gone:
+            missing.append(_gap_phrase(_GRID_FILES[tag]["label"].format(what=what), gone, expected, period))
+    key = (lambda d: d[:7]) if period == "day" else (lambda d: d[:4])     # one CSV per month of days, per year of months
+    for fill in req["station_fills"]:
+        gone = [d for d in expected if key(d) not in station.get(fill, set())]
+        if gone:
+            missing.append(_gap_phrase(_STATION_FILES[fill]["label"], gone, expected, period))
+    text = ("Not in the package, because HCDP has not published them: " + "; ".join(missing) + ".") if missing else ""
+    return {"listed": len(links), "missing": missing, "text": text}
+
+
+def nothing_published(req: dict) -> str:
+    """The sentence for a request HCDP has no file for at all."""
+    p = req["product"]
+    return (f"HCDP has not published any of these files: {p['label'].lower()} by {req['period']}, "
+            f"{fmt_span(req['start'], req['end'], req['period'])}. Choose dates inside the published range shown under the date fields.")
 
 
 async def verify_items(items: list[dict], lister, concurrency: int = LIST_CONCURRENCY) -> tuple[list[dict], list[dict]]:

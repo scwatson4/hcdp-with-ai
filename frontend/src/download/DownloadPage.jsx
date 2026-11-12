@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { PageShell } from '../pages/content/PageShell'
 import { dataRelated } from '../pages/content/contentUtils'
 import { HCDP } from '../site/nav'
-import DownloadPanel from './DownloadPanel'
+import DownloadPanel, { PANEL_TITLE } from './DownloadPanel'
+import { ACCESS_PLACEHOLDER } from './AccessDataLine'
 import { packagePath, parsePicks } from './planApi'
 
 // /download?ask=…&picks=… — the prepared list as a page of its own (gallery D2 A, 13 Oct), so a list can be shared or
@@ -20,7 +21,7 @@ export default function DownloadPage() {
   const [text, setText] = useState('')
   return (
     <PageShell
-      title="AI-prepared download"
+      title={PANEL_TITLE}
       icon={Download}
       source={`${HCDP}/data-portal/`}
       sourceLabel="HCDP's data portal (the export these files come from)"
@@ -32,7 +33,7 @@ export default function DownloadPage() {
       ) : (
         <form className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3" onSubmit={(e) => { e.preventDefault(); if (text.trim()) navigate(packagePath(text.trim())) }} data-testid="download-page-form">
           <Sparkles className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-          <input value={text} onChange={(e) => setText(e.target.value.slice(0, 500))} placeholder="What data do you need? For example: rainfall data from Hurricane Lowell" aria-label="What data do you need?" autoComplete="off"
+          <input value={text} onChange={(e) => setText(e.target.value.slice(0, 500))} placeholder={ACCESS_PLACEHOLDER} aria-label={ACCESS_PLACEHOLDER} autoComplete="off"
             className="h-10 min-w-0 flex-1 rounded-md border border-border bg-canvas px-3 text-[15px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="download-page-ask" />
           <Button type="submit" disabled={!text.trim()} data-testid="download-page-go">Prepare</Button>
         </form>

@@ -66,8 +66,8 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT.parent / ".env")  # local development; containers get the env from compose
 
-from export import (ANONYMOUS_EMAIL, EMAIL_MAX_FILES, INSTANT_MAX_FILES, ExportError, options as export_options, payload as export_payload,  # noqa: E402
-                    valid_email as export_valid_email, validate as export_validate, zip_filename)
+from export import (ANONYMOUS_EMAIL, EMAIL_MAX_FILES, INSTANT_MAX_FILES, ExportError, options as export_options, package_group as export_package_group,  # noqa: E402
+                    payload as export_payload, valid_email as export_valid_email, validate as export_validate, zip_filename)
 import feedback as fb  # noqa: E402
 import journeys as jr  # noqa: E402
 from feedback import ID_RE as FEEDBACK_ID_RE, FeedbackStore  # noqa: E402
@@ -916,6 +916,16 @@ def _hcdp_refused(r: httpx.Response) -> HTTPException:
     return HTTPException(502, f"HCDP returned {r.status_code} for this package" + (f": {said}" if said else ""))
 
 
+async def _export_gaps(req: dict) -> dict | None:
+    """What HCDP's file listing has for an Export form request (download_plan.listing_gaps); None when the listing does not
+    answer, and the package is then sent unchecked, as before 12 Nov."""
+    try:
+        links = await hcdp_file_listing([export_package_group(req)])
+    except Exception:  # noqa: BLE001 - the check is a courtesy: its failure never blocks a download
+        links = None
+    return dl.listing_gaps(req, links)
+
+
 @app.post("/api/export/instant")
 async def api_export_instant(body: ExportBody, request: Request):
     """HCDP /genzip/instant/content, streamed back as a zip download. Capped at hcdp_v2's 150 files (413 above: have it
@@ -925,6 +935,10 @@ async def api_export_instant(body: ExportBody, request: Request):
     req = _export_request(body)
     if req["files"] > INSTANT_MAX_FILES:
         raise HTTPException(413, f"about {req['files']:,} files: HCDP zips at most {INSTANT_MAX_FILES} for a direct download — have the package emailed instead")
+    # 12 Nov: what HCDP has for this request, by its own listing. Nothing at all: say so instead of sending an empty zip.
+    gaps = await _export_gaps(req)
+    if gaps is not None and not gaps["listed"]:
+        raise HTTPException(404, dl.nothing_published(req))
     client = _hcdp_client(EXPORT_TIMEOUT)
     try:
         resp = await client.send(client.build_request("POST", "/genzip/instant/content", json=export_payload(req, EXPORT_LOG_EMAIL)), stream=True)
@@ -941,10 +955,30 @@ async def api_export_instant(body: ExportBody, request: Request):
         await client.aclose()
         raise HTTPException(413, f"this package is {int(length) / 1048576:,.0f} MB, more than this site streams ({EXPORT_MAX_BYTES / 1048576:,.0f} MB) — have it emailed instead")
 
+    # HCDP answers 200 with an empty body when it finds no file: read the first piece before promising a download.
+    body_iter = resp.aiter_bytes()
+    try:
+        first = await body_iter.__anext__()
+    except StopAsyncIteration:
+        first = b""
+    except httpx.HTTPError as e:
+        await resp.aclose()
+        await client.aclose()
+        raise HTTPException(502, f"HCDP stopped answering ({type(e).__name__})") from None
+    if not first:
+        await resp.aclose()
+        await client.aclose()
+        raise HTTPException(404, dl.nothing_published(req))
+
+    async def pieces():
+        yield first
+        async for chunk in body_iter:
+            yield chunk
+
     async def chunks():
         sent = 0
         try:
-            async for chunk in resp.aiter_bytes():
+            async for chunk in pieces():
                 sent += len(chunk)
                 if sent > EXPORT_MAX_BYTES:
                     break      # the budget: a stream already under way can only stop
@@ -953,7 +987,11 @@ async def api_export_instant(body: ExportBody, request: Request):
             await resp.aclose()
             await client.aclose()
 
-    headers = {"Content-Disposition": f'attachment; filename="{zip_filename(req)}"', "Cache-Control": "no-store", "X-HCDP-Files": str(req["files"])}
+    # the exact number of files when the listing answered (the form's own count is an estimate), and what is left out
+    headers = {"Content-Disposition": f'attachment; filename="{zip_filename(req)}"', "Cache-Control": "no-store",
+               "X-HCDP-Files": str(gaps["listed"] if gaps is not None else req["files"])}
+    if gaps is not None and gaps["text"]:
+        headers["X-HCDP-Missing"] = quote(gaps["text"], safe=" ,;:()")
     if length and length.isdigit():
         headers["Content-Length"] = length
     return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
@@ -969,6 +1007,9 @@ async def api_export_email(body: ExportBody, request: Request):
         raise HTTPException(400, "an email address is needed to send the package")
     if req["files"] > EMAIL_MAX_FILES:
         raise HTTPException(413, f"about {req['files']:,} files is more than one package can hold ({EMAIL_MAX_FILES:,}); narrow the dates or the files")
+    gaps = await _export_gaps(req)
+    if gaps is not None and not gaps["listed"]:
+        raise HTTPException(404, dl.nothing_published(req))
     try:
         async with _hcdp_client(60) as client:
             r = await client.post("/genzip/email", json=export_payload(req, EXPORT_LOG_EMAIL))
@@ -976,8 +1017,10 @@ async def api_export_email(body: ExportBody, request: Request):
         raise HTTPException(502, f"HCDP did not answer ({type(e).__name__})") from None
     if r.status_code not in (200, 202):
         raise _hcdp_refused(r)
-    return JSONResponse({"ok": True, "email": req["email"], "files": req["files"],
-                         "message": f"HCDP is packaging about {req['files']:,} files and will email a download link to {req['email']}. Large packages can take a while; if nothing arrives within a few hours, check the address and try again or write to hcdp@hawaii.edu."},
+    n_files = gaps["listed"] if gaps is not None else req["files"]
+    left_out = f" {gaps['text']}" if gaps is not None and gaps["text"] else ""
+    return JSONResponse({"ok": True, "email": req["email"], "files": n_files,
+                         "message": f"HCDP is packaging about {n_files:,} files and will email a download link to {req['email']}. Large packages can take a while; if nothing arrives within a few hours, check the address and try again or write to hcdp@hawaii.edu.{left_out}"},
                         status_code=202, headers={"Cache-Control": "no-store"})
 
 
@@ -988,6 +1031,8 @@ class DownloadPlanBody(BaseModel):
     hints: dict = Field(default_factory=dict)
     extra: str = Field(default="", max_length=300)
     previous: list[dict] = Field(default_factory=list, max_length=dl.MAX_ITEMS)
+    # 12 Nov: the reading as the visitor edited it under "Confirm the data you are requesting"; the plan then follows it.
+    description: str = Field(default="", max_length=dl.MAX_DESCRIPTION_CHARS)
 
 
 EXPORT_PRODUCT_PERIODS = [(p["id"], per) for p in dl.PRODUCTS for per in p["periods"]]
@@ -1034,29 +1079,101 @@ def _plan_links(plan: dict, request: Request) -> dict:
     return plan
 
 
-@app.post("/api/download/plan")
-async def api_download_plan(body: DownloadPlanBody, request: Request):
-    """A data ask → the verified plan: the plain-English reading, the checklist grouped by kind (gridded maps · station data ·
-    from the storm report) with the AI's first picks ticked, every grid and station item checked against HCDP's file listing
-    (exact counts; unpublished dates trimmed and named; an item that does not exist is in `dropped`, not offered), the
-    primary viewer map, the package address and the Analyze-with-AI link. 429 over the limiter, 503 when the planner is
-    not configured or did not answer in time."""
-    verdict = request.app.state.download_limiter.check(request.client.host if request.client else "?")
-    if verdict:
-        return JSONResponse({"detail": "That is a lot of download plans from one connection in a short time. Wait a minute and try again, or use the Export form below."}, status_code=429)
-    planner = getattr(request.app.state, "planner", None)
-    if planner is None or planner.llm is None or not getattr(planner.llm, "configured", False):
-        return JSONResponse({"detail": "The AI planner is not configured on this server; the Export form still works."}, status_code=503)
+PLAN_NOT_CONFIGURED = "The AI planner is not configured on this server; the Export form still works."
+PLAN_NO_ANSWER = "The AI planner did not answer in time. Try again in a moment, or tick the Export form yourself."
+PLAN_TOO_MANY = "That is a lot of download plans from one connection in a short time. Wait a minute and try again, or use the Export form below."
+# The two things the plan route does, as the page names them while it waits (the owner's words, 12 Nov 2026).
+PLAN_STAGES = ("determining", "preparing")
+
+
+async def _make_plan(body: DownloadPlanBody, request: Request, on_stage=None) -> dict | None:
+    """The plan for a body. Stage "determining": the model reads the request. Stage "preparing": from the moment the model
+    starts writing the list (or, for a model client that cannot say when, from its answer), through the check of every
+    item against HCDP's file listing and the links and suggestions. None when the planner did not answer."""
+    planner = request.app.state.planner
+    if on_stage:
+        await on_stage(PLAN_STAGES[0])
     ranges = await product_ranges(request)
-    plan = await run_in_threadpool(planner.plan, body.ask, ranges, body.hints, body.extra, body.previous[-dl.MAX_ITEMS:], body.context)
+    # an edited description replaces the list; an extra wish adds to it
+    previous = [] if body.description.strip() else body.previous[-dl.MAX_ITEMS:]
+    writing = None
+    if on_stage:
+        loop = asyncio.get_running_loop()
+
+        def writing() -> None:      # called on the planner's worker thread
+            asyncio.run_coroutine_threadsafe(on_stage(PLAN_STAGES[1]), loop)
+    plan = await run_in_threadpool(planner.plan, body.ask, ranges, body.hints, body.extra, previous, body.context, body.description.strip(), writing)
     if plan is None:
-        return JSONResponse({"detail": "The AI planner did not answer in time. Try again in a moment, or tick the Export form yourself."}, status_code=503)
+        return None
+    if on_stage:
+        await on_stage(PLAN_STAGES[1])
     if not plan["items"]:
         plan["reading"] = plan["reading"] or "I could not match this to anything HCDP's export packages (gridded rainfall and temperature maps, and their station data, by day or month)."
     offered, gone = await dl.verify_items(plan["items"], hcdp_file_listing)
     plan["items"], plan["dropped"] = offered, (plan.get("dropped") or []) + gone
     plan["groups"] = [{"id": g, "label": dl.GROUP_LABELS[g]} for g in dl.GROUPS if any(i["group"] == g for i in offered)]
-    return JSONResponse(_plan_links(plan, request), headers={"Cache-Control": "no-store"})
+    plan.update(dl.suggestions(plan, body.ask))
+    return _plan_links(plan, request)
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/download/plan")
+async def api_download_plan(body: DownloadPlanBody, request: Request):
+    """A data ask → the verified plan: the plain-English reading, the checklist grouped by kind (gridded maps · station data ·
+    from the storm report) with the AI's first picks ticked, every grid and station item checked against HCDP's file listing
+    (exact counts; unpublished dates trimmed and named; an item that does not exist is in `dropped`, not offered), the
+    primary viewer map, the package address, the Analyze-with-AI link and what to ask next (`followups`, `fill`). With
+    `description` (the reading as the visitor edited it) the plan follows the description. 429 over the limiter, 503 when
+    the planner is not configured or did not answer in time.
+
+    A client that sends `Accept: text/event-stream` gets the same plan as a stream that names the two stages as they
+    start: `event: stage` {"stage": "determining"}, then {"stage": "preparing"}, then `event: plan` with the plan, or
+    `event: error` {"status", "detail"}. The refusals above still answer as plain JSON."""
+    verdict = request.app.state.download_limiter.check(request.client.host if request.client else "?")
+    if verdict:
+        return JSONResponse({"detail": PLAN_TOO_MANY}, status_code=429)
+    planner = getattr(request.app.state, "planner", None)
+    if planner is None or planner.llm is None or not getattr(planner.llm, "configured", False):
+        return JSONResponse({"detail": PLAN_NOT_CONFIGURED}, status_code=503)
+    if "text/event-stream" not in (request.headers.get("accept") or "").lower():
+        plan = await _make_plan(body, request)
+        if plan is None:
+            return JSONResponse({"detail": PLAN_NO_ANSWER}, status_code=503)
+        return JSONResponse(plan, headers={"Cache-Control": "no-store"})
+
+    async def stream():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        told: set[str] = set()
+
+        async def on_stage(stage: str) -> None:
+            if stage not in told:           # each stage is named once
+                told.add(stage)
+                await queue.put(_sse("stage", {"stage": stage}))
+
+        async def work() -> None:
+            try:
+                plan = await _make_plan(body, request, on_stage)
+                await queue.put(_sse("plan", plan) if plan is not None else _sse("error", {"status": 503, "detail": PLAN_NO_ANSWER}))
+            except Exception as e:  # noqa: BLE001 - the stream has started: the failure travels as its last event
+                await queue.put(_sse("error", {"status": 500, "detail": f"The plan could not be made ({type(e).__name__}). Try again in a moment."}))
+            await queue.put(None)
+
+        task = asyncio.create_task(work())
+        try:
+            while True:
+                chunk = await queue.get()
+                if chunk is None:
+                    break
+                yield chunk
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 def _unlink_quietly(path: Path) -> None:

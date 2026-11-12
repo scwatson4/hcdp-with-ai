@@ -158,7 +158,7 @@ export default function ExportForm({ originalHref, className = '', prefill = nul
   if (!datesOk) problems.push('Choose a start and an end date, start first.')
   if (!shownFiles.length && !shownFills.length) problems.push('Tick at least one file.')
   if (shownFiles.length && !shownExtents.length) problems.push('Tick at least one extent for the maps.')
-  if (!licence) problems.push('Acknowledge the licence.')
+  if (!licence) problems.push('Acknowledge the license.')
   const ready = problems.length === 0 && count > 0
   const tooBig = count > instantMax
   const emailOk = isEmail(email)
@@ -179,7 +179,13 @@ export default function ExportForm({ originalHref, className = '', prefill = nul
       const blob = await resp.blob()
       const name = filenameFrom(resp.headers.get('content-disposition'), `hcdp_${dataset}_${periodOk}_${dates.start}_${dates.end}.zip`)
       const saved = saveBlob(blob, name)
-      setStatus({ kind: 'done', how, message: saved ? `Your download has started: ${name} (${(blob.size / 1048576).toLocaleString('en-US', { maximumFractionDigits: 1 })} MB, about ${count.toLocaleString('en-US')} files).` : 'The package arrived but this browser would not save it.' })
+      // 12 Nov: the server counts the files HCDP really has (the form's own count is an estimate) and names any ticked
+      // kind HCDP has not published for these dates, which the package then lacks.
+      const exact = Number(resp.headers.get('x-hcdp-files'))
+      const files = Number.isFinite(exact) && exact > 0 ? `${exact.toLocaleString('en-US')} file${exact === 1 ? '' : 's'}` : `about ${count.toLocaleString('en-US')} files`
+      let missing = ''
+      try { missing = decodeURIComponent(resp.headers.get('x-hcdp-missing') || '') } catch { missing = '' }
+      setStatus({ kind: 'done', how, missing, message: saved ? `Your download has started: ${name} (${(blob.size / 1048576).toLocaleString('en-US', { maximumFractionDigits: 1 })} MB, ${files}).` : 'The package arrived but this browser would not save it.' })
     } catch {
       setStatus({ kind: 'error', message: 'The export service did not answer. Check your connection and try again.' })
     }
@@ -298,7 +304,7 @@ export default function ExportForm({ originalHref, className = '', prefill = nul
         <label className="flex items-start gap-2.5 text-sm">
           <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 rounded border-border accent-accent" checked={licence} onChange={(e) => setLicence(e.target.checked)} data-testid="export-licence" />
           <span>
-            I will use the data under HCDP's <ExternalLink href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0 licence</ExternalLink> and cite the products
+            I will use the data under HCDP's <ExternalLink href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0 license</ExternalLink> and cite the products
             (<a className="underline decoration-border-strong underline-offset-2 hover:decoration-foreground" href="/about/how-to-cite">How to Cite</a>).
           </span>
         </label>
@@ -318,7 +324,7 @@ export default function ExportForm({ originalHref, className = '', prefill = nul
       {status.kind === 'done' && (
         <Alert data-testid="export-result" role="status">
           <AlertTitle>{status.how === 'email' ? 'Request sent' : 'Downloading'}</AlertTitle>
-          <AlertDescription>{status.message}</AlertDescription>
+          <AlertDescription>{status.message}{status.missing ? <span className="mt-1 block" data-testid="export-missing">{status.missing}</span> : null}</AlertDescription>
         </Alert>
       )}
       {status.kind === 'error' && (

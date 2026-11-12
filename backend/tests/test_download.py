@@ -534,3 +534,124 @@ def test_navigator_download_intent_goes_to_the_api_page_with_the_offer():
     assert out2["reply"] == "Taking you to the API page, where I can prepare these files for download." and "one zip" in out2["download"]["offer"]
     # the other intents carry no download object
     assert "download" not in Navigator(FakeLLM({"intent": "info", "reply": "ok", "actions": [], "alternatives": []}), load_catalog()).respond("what is HCDP")
+
+
+# ----- 12 Nov 2026: what to ask next, the edited description, the two named stages -----------------------------------------
+def test_suggestions_repeat_the_visitors_place_and_widen_the_period():
+    month = {"place": "Hawaiʻi Island", "items": [
+        {"group": "grid", "product": "rainfall", "period": "month", "start": "2026-10", "end": "2026-10", "extents": ["hawaii"], "ticked": True},
+        {"group": "station", "product": "rainfall", "period": "month", "start": "2026-10", "end": "2026-10", "ticked": True}]}
+    # the owner's own three examples, in the visitor's words for the place ("big island")
+    assert dl.suggestions(month, "I need rainfall data for big island") == {
+        "followups": ["Give me rainfall data for Big Island for all of 2026", "Give me all possible rainfall data for Big Island"],
+        "fill": {"before": "Give me", "after": "for Big Island"}}
+    # a suggestion never repeats the ask
+    assert dl.suggestions(month, "give me rainfall data for big island for all of 2026")["followups"] == ["Give me all possible rainfall data for Big Island"]
+    # a storm's days widen to their month; the place is the plan's when the ask names none
+    storm = {"place": "Kauaʻi", "items": [{"group": "grid", "product": "rainfall", "period": "day", "start": "2026-09-06", "end": "2026-09-08", "extents": ["kauai"], "ticked": True}]}
+    assert dl.suggestions(storm, "rainfall data from Hurricane Lowell")["followups"][0] == "Give me rainfall data for Kauaʻi for all of September 2026"
+    # a whole year widens to five; a statewide plan names no place
+    year = {"place": None, "items": [{"group": "grid", "product": "temperature-max", "period": "month", "start": "2026-01", "end": "2026-09", "extents": ["statewide"], "ticked": True}]}
+    assert dl.suggestions(year, "temperature this year") == {
+        "followups": ["Give me temperature data for the last five years", "Give me all possible temperature data"], "fill": {"before": "Give me", "after": ""}}
+    assert dl.suggestions({"items": []}, "pizza") == {}
+
+
+@respx.mock
+def test_plan_endpoint_adds_the_suggestions(client):
+    mock_hcdp()
+    plan = client.post("/api/download/plan", json={"ask": "I need rainfall data from Hurricane Lowell"}).json()
+    assert plan["followups"] == ["Give me rainfall data for Kauaʻi for all of September 2026", "Give me all possible rainfall data for Kauaʻi"]
+    assert plan["fill"] == {"before": "Give me", "after": "for Kauaʻi"}
+
+
+@respx.mock
+def test_an_edited_description_reaches_the_model_and_replaces_the_list(client):
+    mock_hcdp()
+    edited = "You asked for Hurricane Lowell's rainfall data. I read this as the whole of September 2026 on Kauaʻi. I ticked the daily maps."
+    previous = [{"id": "x", "group": "grid", "product": "rainfall", "period": "day", "start": "2026-09-06", "end": "2026-09-08", "extents": ["kauai"], "files": ["data_map"], "ticked": True}]
+    r = client.post("/api/download/plan", json={"ask": "I need rainfall data from Hurricane Lowell", "description": edited, "previous": previous})
+    assert r.status_code == 200, r.text
+    user = appmod.app.state.planner.llm.calls[-1][1]
+    assert "CONFIRMED DESCRIPTION" in user and "the whole of September 2026 on Kauaʻi" in user
+    assert "ITEMS ALREADY PLANNED" not in user                      # the description replaces the list, it does not add to it
+    assert "VISITOR'S ASK: I need rainfall data from Hurricane Lowell" in user and r.json()["ask"] == "I need rainfall data from Hurricane Lowell"
+    assert "CONFIRMED DESCRIPTION" in PLANNER_SYSTEM
+    assert client.post("/api/download/plan", json={"ask": "rain", "description": "x" * (dl.MAX_DESCRIPTION_CHARS + 1)}).status_code == 422
+
+
+def _events(text: str) -> list[tuple[str, dict]]:
+    out = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.split("\n") if ": " in line)
+        out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+@respx.mock
+def test_plan_endpoint_streams_the_two_stages_then_the_plan(client):
+    mock_hcdp()
+    with client.stream("POST", "/api/download/plan", json={"ask": "I need rainfall data from Hurricane Lowell"}, headers={"Accept": "text/event-stream"}) as r:
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream") and r.headers["cache-control"] == "no-store"
+        events = _events("".join(r.iter_text()))
+    assert [(e, d.get("stage")) for e, d in events[:2]] == [("stage", "determining"), ("stage", "preparing")]
+    assert events[2][0] == "plan" and events[2][1]["reading"] == LOWELL_RAW["reading"] and len(events) == 3
+    assert events[2][1]["items"][0]["status"] == "ok" and events[2][1]["followups"]
+    # a planner that does not answer ends the stream with the same words the plain route gives
+    appmod.app.state.planner = make_planner(None)[0]
+    with client.stream("POST", "/api/download/plan", json={"ask": "rain"}, headers={"Accept": "text/event-stream"}) as r:
+        events = _events("".join(r.iter_text()))
+    assert events[0] == ("stage", {"stage": "determining"}) and events[-1][0] == "error" and events[-1][1]["status"] == 503 and "did not answer" in events[-1][1]["detail"]
+    # the refusals before any work are plain JSON either way
+    appmod.app.state.planner = dl.DownloadPlanner(type("L", (), {"configured": False})(), appmod.app.state.navigator)
+    r = client.post("/api/download/plan", json={"ask": "rain"}, headers={"Accept": "text/event-stream"})
+    assert r.status_code == 503 and r.headers["content-type"].startswith("application/json")
+
+
+# ----- 12 Nov 2026: the Export form's request against HCDP's listing ---------------------------------------------------------
+def _form_request(**over):
+    from export import validate
+    return validate({"dataset": "temperature-max", "period": "month", "start": "2026-08", "end": "2026-09", "extents": ["oahu"], "files": ["data_map", "se"], "station_files": ["partial"], **over})
+
+
+def test_listing_gaps_names_each_ticked_kind_hcdp_has_not_published():
+    root = f"{LINK_ROOT}/temperature/max/month"
+    links = [f"{root}/oa/data_map/2026/temperature_max_month_oa_data_map_2026_08.tif", f"{root}/oa/data_map/2026/temperature_max_month_oa_data_map_2026_09.tif",
+             f"{root}/oa/metadata/2026/temperature_max_month_oa_metadata_2026_08.txt", f"{root}/oa/metadata/2026/temperature_max_month_oa_metadata_2026_09.txt",
+             f"{root}/statewide/partial/station_data/2026/temperature_max_month_statewide_partial_station_data_2026.csv"]
+    gaps = dl.listing_gaps(_form_request(), links)
+    assert gaps["listed"] == 5 and gaps["missing"] == ["Standard error map (Aug 2026 – Sep 2026)"]
+    assert gaps["text"] == "Not in the package, because HCDP has not published them: Standard error map (Aug 2026 – Sep 2026)."
+    # one month of the maps missing, and no station file
+    gaps = dl.listing_gaps(_form_request(files=["data_map"]), [links[0], links[2], links[3]])
+    assert gaps["missing"] == ["Temperature map (1 of 2 months, Sep 2026)", "Partial-filled station data (Aug 2026 – Sep 2026)"]
+    # everything there: nothing to say; no listing: no verdict
+    assert dl.listing_gaps(_form_request(files=["data_map"]), links) == {"listed": 5, "missing": [], "text": ""}
+    assert dl.listing_gaps(_form_request(), None) is None
+    assert dl.listing_gaps(_form_request(), [])["listed"] == 0
+    assert dl.nothing_published(_form_request()).startswith("HCDP has not published any of these files: maximum temperature by month, Aug 2026 – Sep 2026.")
+
+
+def test_the_planner_model_says_when_it_starts_writing_the_plan():
+    """12 Nov: with a callback the answer is streamed and the callback runs once, at the first piece of the plan."""
+    from types import SimpleNamespace as NS
+    from llm import PlannerLLM
+    seen = {"calls": []}
+
+    class Completions:
+        def create(self, **kw):
+            seen["calls"].append(kw)
+            if not kw.get("stream"):
+                return NS(choices=[NS(message=NS(content='{"reading": "plain", "items": []}'))], usage=None)
+            pieces = [None, '{"reading": "str', 'eamed", ', '"items": []}']       # the first chunk carries no text (the model is still thinking)
+            return iter([NS(choices=[NS(delta=NS(content=p))], usage=None) for p in pieces])
+
+    llm = PlannerLLM(base_url="http://example.invalid/v1", api_key="k", model="m")
+    llm._client = NS(chat=NS(completions=Completions()))
+    told = []
+    assert llm.complete("system", "user", on_first_token=lambda: told.append(len(told))) == {"reading": "streamed", "items": []}
+    assert told == [0] and seen["calls"][-1]["stream"] is True
+    assert llm.complete("system", "user") == {"reading": "plain", "items": []} and "stream" not in seen["calls"][-1]
+    # the planner passes the callback only to a model client that takes one
+    planner, fake = make_planner(LOWELL_RAW)
+    assert planner.plan("rain from Lowell", RANGES, on_first_token=lambda: told.append("x"))["event"] == "Hurricane Lowell" and "x" not in told

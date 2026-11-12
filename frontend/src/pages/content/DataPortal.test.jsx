@@ -114,10 +114,10 @@ describe('Export Data (/data/export): the form, the datasets and the AI-prepared
     renderAt(<ExportData />, '/data/export')
     const h1 = screen.getByRole('heading', { level: 1, name: 'Export Data' })
     expect(document.title).toBe('Export Data – Hawaiʻi Climate Data Portal')
-    // the AI line ("Tell me what the data is for and I will tick it") sits at the very top, before the heading
+    // the AI line ("Describe the data you are looking for") sits at the very top, before the heading
     const line = screen.getByTestId('access-ai-line')
     expect(line.compareDocumentPosition(h1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByTestId('access-ai-input')).toHaveAttribute('placeholder', 'Tell me what the data is for and I will tick it')
+    expect(screen.getByTestId('access-ai-input')).toHaveAttribute('placeholder', 'Describe the data you are looking for')
     expect(screen.getByTestId('export-form')).toBeInTheDocument()
     expect(screen.getByTestId('export-download')).toHaveTextContent('Download now')
     expect(screen.getByTestId('export-email-send')).toHaveTextContent('Email me the package')

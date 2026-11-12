@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button'
 import { prefersReducedMotion } from '../assistant/AssistantProvider'
 import { formatBytes } from './planApi'
 
-// The AI-prepared download's checklist (gallery D2 A + D4 A, 13 Oct), shared by the drawer and the /download page: the
-// planner's plain-English reading first; then the items grouped by kind — gridded maps · station data · from the storm
+// The AI-prepared download's checklist (gallery D2 A + D4 A, 13 Oct), shared by the drawer and the /download page (the
+// planner's plain-English reading sits above it, in the panel's box the visitor can edit, since 12 Nov): the items grouped by kind — gridded maps · station data · from the storm
 // report — the AI's first picks ticked and the context items unticked, one line of why per item, the verified file count
 // and size; what does not exist is not offered but named with the closest alternative; and a dashed "Something else…" row
 // that re-plans with the extra wish. Every row opens with a small verifying ring that resolves into its mark one row at a
@@ -107,7 +107,6 @@ export default function DownloadChecklist({ plan, picked, onToggle, onSomethingE
   const dropped = plan?.dropped || []
   return (
     <div className={cn('space-y-5', className)} data-testid="download-checklist">
-      {plan?.reading && <p className="text-[15px] leading-relaxed" data-testid="download-reading">{plan.reading}</p>}
       {!items.length && <p className="text-sm text-subtle" data-testid="download-empty">Nothing HCDP's export packages matches this ask — try naming a product (rainfall, temperature), dates and an island.</p>}
       {groups.map((g) => (
         <fieldset key={g.id} data-testid={`download-group-${g.id}`}>

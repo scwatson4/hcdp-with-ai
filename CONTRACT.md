@@ -485,6 +485,38 @@ station fills: `partial`, and `raw` for daily rainfall. The body HCDP receives i
 `{email?, data: [{fileData: [{fileParams: {extent: [codes], units: [unit], fill?: [fills]}, files: [tags]}], params: {location, datatype, …, period},
 dates: {start, end, unit, interval: 1}}]}`. The HCDP token stays server-side; the frontend never calls HCDP.
 
+## The Export Data page as the owner changed it on 12 Nov 2026
+- **One ask box.** /data/export shows no docked Ask AI bar (`App.jsx`); its Prepare box (`download/AccessDataLine.jsx`,
+  placeholder **"Describe the data you are looking for"**) is the only one.
+- **Two stages, named as they start.** While a plan is made the page says **"Determining what data you need..."** and then
+  **"Preparing your data..."**, then shows how the request was read. `POST /api/download/plan` with
+  `Accept: text/event-stream` answers as a stream: `event: stage` `{"stage": "determining"}` at once, `{"stage": "preparing"}`
+  when the model starts writing the list (the planner's answer is streamed for this; a model client that cannot say when
+  gives it when it answers), then `event: plan` with the plan, or `event: error` `{status, detail}`. The 429 and 503
+  refusals made before any work stay plain JSON, and a request without that Accept header gets the plan as JSON, as before.
+  The page holds "Preparing your data..." for at least 500 ms so the two lines are always seen in order (not under reduced motion).
+- **What to ask next.** A plan with data items carries `followups` (at most two whole requests) and `fill`
+  (`{"before": "Give me", "after": "for Big Island"}`), built in `download_plan.suggestions()` from the plan, never by the
+  model: the first widens the period (a day or a storm to its month, a month to its year, a year to the last five), the
+  second asks for everything, and the place repeats the visitor's own words when the ask named one. The Prepare box shows
+  them under the reading as buttons and as a sentence with a blank; each runs as a new request.
+- **Confirm the data you are requesting.** The panel (`download/DownloadPanel.jsx`) is headed **"HCDP AI-Prepared Data
+  Download"** and **"Confirm the data you are requesting"**; how the request was read sits in a textarea. Submit (on once
+  the words differ) posts `{ask, description}`: `description` (at most 1,500 characters) reaches the planner as the CONFIRMED
+  DESCRIPTION, replaces the list (`previous` is ignored with it) and the ticked boxes become the new plan's own. The page
+  behind the panel (the reading and the Export form) follows the confirmed plan.
+- **Gone from the panel:** the line repeating the ask, the package address row, "Analyze with AI" (both places), the notes
+  under the key and email fields (the key note is now "Request one here."; the email label is "Email (optional)"). The
+  licence sentence reads "You are agreeing to use the data under HCDP's CC BY-NC-ND 4.0 license and cite the products
+  (How to Cite)." `/download?ask=…&picks=…` still opens a list; nothing on the site shows that address any more.
+- **"All possible" and "all of 2026".** The planner answers them in full: the whole published range, or January of the year
+  to the last published month; a package over 150 files is emailed.
+- **The Export form checks first.** `POST /api/export/instant` and `/api/export/email` ask HCDP's file listing what exists
+  for the request (`download_plan.listing_gaps`). Nothing published: **404** with a sentence, and HCDP's packager is not
+  asked (HCDP answers 200 with an empty body for such a request; that is also caught after the fact). Some ticked kinds not
+  published: the package is sent, `X-HCDP-Files` is the exact count and `X-HCDP-Missing` (URL-encoded) names what is left
+  out, which the form shows under "Your download has started". The listing not answering changes nothing.
+
 ## The AI-prepared download (gallery D1–D5, 13 Oct)
 A data ask — "I need rainfall data from Hurricane Lowell", "download the station data for Maui in August", "How do I download
 Hurricane Lowell rainfall data?" — is answered with intent **`download`**: one navigate action to **`/data/api`** (whatever path

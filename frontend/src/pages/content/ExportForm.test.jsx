@@ -89,7 +89,7 @@ describe('the export form', () => {
     expect(screen.queryByTestId('export-station-raw')).toBeNull()                       // no raw monthly station data
     expect(screen.getByTestId('export-estimate')).toHaveTextContent('About 24 files.')   // 12 months × 1 extent × 2 files
     // the licence gates both buttons
-    expect(screen.getByTestId('export-problems')).toHaveTextContent('Acknowledge the licence.')
+    expect(screen.getByTestId('export-problems')).toHaveTextContent('Acknowledge the license.')
     expect(screen.getByTestId('export-download')).toBeDisabled()
     fireEvent.click(screen.getByTestId('export-licence'))
     expect(screen.getByTestId('export-download')).toBeEnabled()

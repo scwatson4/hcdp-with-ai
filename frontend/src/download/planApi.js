@@ -14,18 +14,82 @@ async function readDetail(resp) {
   } catch { return null }
 }
 
-/** POST /api/download/plan → the verified plan; throws an Error whose message is for the visitor. */
-export async function fetchPlan({ ask, hints = {}, context = {}, extra = '', previous = [], signal } = {}) {
+// What the page says while a plan is made (the owner's words, 12 Nov 2026): first the AI reads the request, then every
+// file is checked against HCDP's listing. The server names each stage as it starts (see readPlanStream).
+export const STAGE_TEXT = { determining: 'Determining what data you need...', preparing: 'Preparing your data...' }
+export const MIN_PREPARING_MS = 500
+
+/** The plan route answered as a stream (`Accept: text/event-stream`): `stage` events as each stage starts, then `plan`,
+ *  or `error` with the visitor's sentence. Resolves the plan (or null); throws the error's sentence. */
+export async function readPlanStream(resp, onStage) {
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  let plan = null
+  const handle = (block) => {
+    let event = 'message'
+    const data = []
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) data.push(line.slice(5).trim())
+    }
+    if (!data.length) return
+    let body
+    try { body = JSON.parse(data.join('\n')) } catch { return }
+    if (event === 'stage' && typeof body?.stage === 'string') onStage?.(body.stage)
+    else if (event === 'plan') plan = body
+    else if (event === 'error') throw new Error(typeof body?.detail === 'string' && body.detail ? body.detail : 'The planner did not answer. Try again in a moment.')
+  }
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (value) buf += decoder.decode(value, { stream: true })
+    let i = buf.indexOf('\n\n')
+    while (i >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 2); i = buf.indexOf('\n\n') }
+    if (done) break
+  }
+  if (buf.trim()) handle(buf)
+  return plan
+}
+
+/**
+ * POST /api/download/plan → the verified plan; throws an Error whose message is for the visitor. `description` is the
+ * reading as the visitor edited it ("Confirm the data you are requesting"): the plan then follows it. With `onStage` the
+ * request asks for the staged stream and calls onStage('determining' | 'preparing') as the server starts each stage.
+ */
+export async function fetchPlan({ ask, hints = {}, context = {}, extra = '', previous = [], description = '', signal, onStage } = {}) {
   let resp
+  const headers = { 'Content-Type': 'application/json' }
+  if (onStage) headers.Accept = 'text/event-stream'
+  const body = { ask, hints, context, extra, previous }
+  if (description) body.description = description
   try {
-    resp = await fetch(PLAN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ask, hints, context, extra, previous }), signal })
+    resp = await fetch(PLAN_URL, { method: 'POST', headers, body: JSON.stringify(body), signal })
   } catch (e) {
     if (e?.name === 'AbortError') throw e
     throw new Error('The planner did not answer. Check your connection and try again.')
   }
   if (!resp.ok) throw new Error((await readDetail(resp)) || `The planner answered ${resp.status}. Try again in a moment.`)
-  const plan = await resp.json()
+  const streamed = String(resp.headers?.get?.('content-type') || '').startsWith('text/event-stream') && resp.body?.getReader
+  const plan = streamed ? await readPlanStream(resp, onStage) : await resp.json()
   if (!plan || !Array.isArray(plan.items)) throw new Error('The planner sent nothing usable. Try again in a moment.')
+  return plan
+}
+
+/**
+ * A plan request with its two lines on screen: `setStage` gets 'determining' at once and 'preparing' when the server
+ * starts checking HCDP's files (or, from a server that names no stages, when the plan arrives). The plan resolves once
+ * "Preparing your data..." has been up for `minMs`, so the two lines are always seen in order.
+ */
+export async function planWithStages(args, setStage, { minMs = MIN_PREPARING_MS } = {}) {
+  setStage('determining')
+  let preparingAt = 0
+  const onStage = (stage) => {
+    if (stage === 'preparing' && !preparingAt) { preparingAt = Date.now(); setStage('preparing') }
+  }
+  const plan = await fetchPlan({ ...args, onStage })
+  if (!preparingAt) { preparingAt = Date.now(); setStage('preparing') }
+  const wait = minMs - (Date.now() - preparingAt)
+  if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait) })
   return plan
 }
 

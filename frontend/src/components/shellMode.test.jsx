@@ -19,6 +19,7 @@ const mount = (path) => render(
       <Routes>
         <Route element={<App />}>
           <Route path="data" element={<p>Data page</p>} />
+          <Route path="data/export" element={<p>Export page</p>} />
           <Route path="phone" element={<Claim mode="phone-map" />} />
           <Route path="full" element={<Claim mode="map-full" />} />
         </Route>
@@ -49,6 +50,17 @@ describe('the shell’s modes', () => {
     expect(screen.getByTestId('site-footer')).toBeInTheDocument()
     expect(screen.getByTestId('share-view')).toBeInTheDocument()
     expect(document.documentElement.classList.contains('hcdp-scroll-lock')).toBe(false)
+  })
+
+  it('the Export Data page has no docked Ask AI bar: its Prepare box is the only ask box (the owner, 12 Nov 2026)', () => {
+    mount('/data/export')
+    expect(screen.getByText('Export page')).toBeInTheDocument()
+    expect(screen.queryByTestId('assistant-bar')).toBeNull()
+    expect(screen.getByTestId('site-footer')).toBeInTheDocument()           // the rest of the shell is as on any page
+    act(() => go('/data'))
+    expect(screen.getByTestId('assistant-bar')).toBeInTheDocument()         // other pages keep it
+    act(() => go('/data/export/'))
+    expect(screen.queryByTestId('assistant-bar')).toBeNull()
   })
 
   it('“map-full” hides the header and the docked bar as well', () => {

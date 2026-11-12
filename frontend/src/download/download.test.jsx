@@ -4,11 +4,11 @@ import { render, screen, fireEvent, waitFor, within, act } from '@testing-librar
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import OfferCard, { OFFER_BUTTON } from './OfferCard'
 import DownloadChecklist, { VERIFY_STAGGER_MS } from './DownloadChecklist'
-import DownloadPanel from './DownloadPanel'
+import DownloadPanel, { CONFIRM_HEADING, PANEL_TITLE } from './DownloadPanel'
 import DownloadPage from './DownloadPage'
 import AccessDataLine, { ACCESS_PLACEHOLDER } from './AccessDataLine'
 import { clearDownload, noteDownload } from './downloadStore'
-import { estimateFor, formatBytes, packagePath, parsePicks, pickedIds, prefillFromPlan, prepareBody } from './planApi'
+import { STAGE_TEXT, estimateFor, fetchPlan, formatBytes, packagePath, parsePicks, pickedIds, planWithStages, prefillFromPlan, prepareBody, readPlanStream } from './planApi'
 import { ExportData } from '../pages/content/DataPortal'
 import { AssistantProvider } from '../assistant/AssistantProvider'
 import AssistantBar from '../assistant/AssistantBar'
@@ -116,9 +116,14 @@ describe('the offer card on /data/api (D1 A)', () => {
     const drawer = await screen.findByTestId('download-drawer')
     expect(drawer).toHaveAttribute('role', 'dialog')
     const loading = within(drawer).queryByTestId('download-loading')   // the fake plan may already be here
-    if (loading) expect(loading).toHaveTextContent('Reading your ask and checking what HCDP has…')
-    expect(await within(drawer).findByTestId('download-reading')).toHaveTextContent(READING)
+    if (loading) expect(['Determining what data you need...', 'Preparing your data...']).toContain(loading.textContent)
+    expect(await within(drawer).findByTestId('download-reading')).toHaveValue(READING)
     expect(posted('/api/download/plan')).toEqual([{ ask: ASK, hints: { event: 'Lowell', period: 'day' }, context: { path: '/data/api' }, extra: '', previous: [] }])
+    // 12 Nov: the owner's two headings; no line repeating the ask
+    expect(within(drawer).getByTestId('download-kicker')).toHaveTextContent('HCDP AI-Prepared Data Download')
+    expect(within(drawer).getByTestId('download-title')).toHaveTextContent('Confirm the data you are requesting')
+    expect(PANEL_TITLE).toBe('HCDP AI-Prepared Data Download'); expect(CONFIRM_HEADING).toBe('Confirm the data you are requesting')
+    expect(within(drawer).queryByTestId('download-ask')).toBeNull()
     expect(within(drawer).getByTestId('download-key-link')).toHaveAttribute('href', API_URL)
   })
 })
@@ -131,7 +136,7 @@ describe('the checklist (D2 A + D4 A)', () => {
   it('groups the items by kind with the AI ticks, a why per item, the counts, the notes and what is not offered', () => {
     const toggles = []
     render(<Harness onToggle={(id) => toggles.push(id)} />)
-    expect(screen.getByTestId('download-reading')).toHaveTextContent(READING)
+    expect(screen.queryByTestId('download-reading')).toBeNull()               // the panel shows the reading, in a box the visitor can edit
     const groups = [...document.querySelectorAll('[data-testid^="download-group-"]')]
     expect(groups.map((g) => g.querySelector('legend').textContent)).toEqual(['Gridded maps', 'Station data', 'From the storm report'])
     const rows = screen.getAllByTestId('download-item')
@@ -194,7 +199,7 @@ describe('the checklist (D2 A + D4 A)', () => {
 })
 
 describe('the panel: counts, address, key, Download now / Email me (D3 A + D5 A)', () => {
-  it('needs the key, posts the picked items with it, saves the zip and offers Analyze with AI', async () => {
+  it('needs the key, posts the picked items with it and saves the zip; no package address, no Analyze with AI', async () => {
     const urls = []
     URL.createObjectURL = vi.fn((blob) => { urls.push(blob); return 'blob:zip' })
     URL.revokeObjectURL = vi.fn()
@@ -204,7 +209,17 @@ describe('the panel: counts, address, key, Download now / Email me (D3 A + D5 A)
     expect(screen.getByTestId('download-totals')).toHaveTextContent('7 files · about 482 KB.')
     expect(screen.getByTestId('download-totals')).toHaveTextContent('Up to 150 files download at once')
     expect(screen.getByTestId('download-view')).toHaveAttribute('href', '/viewer/rainfall/day/2026-09-07/kauai')
-    expect(screen.getByTestId('download-address').textContent).toBe(`${window.location.origin}${PLAN.package_path}`)
+    // 12 Nov (the owner): no package address row, no Analyze with AI, and the short notes under the two fields
+    expect(screen.queryByTestId('download-address-row')).toBeNull()
+    expect(screen.queryByTestId('download-address')).toBeNull()
+    expect(document.body.textContent).not.toContain('Package address')
+    expect(document.body.textContent).not.toContain('Re-open or share this list later')
+    expect(screen.queryByTestId('download-analyze')).toBeNull()
+    expect(screen.getByTestId('download-key-note').textContent.replace(/\s*\(opens in a new tab\)/, '').trim()).toBe('Request one here.')
+    expect(document.body.textContent).not.toContain('never stored or logged')
+    expect(document.body.textContent).not.toContain('Goes to HCDP only')
+    expect(screen.getByLabelText('Email (optional)')).toBe(screen.getByTestId('download-email'))
+    expect(screen.getByTestId('download-license').textContent).toBe("You are agreeing to use the data under HCDP's CC BY-NC-ND 4.0 license and cite the products (How to Cite).")
     expect(screen.getByTestId('download-now')).toBeDisabled()
     expect(screen.getByTestId('download-problem')).toHaveTextContent('Paste your HCDP API key first.')
     expect(screen.queryByTestId('download-email-me')).toBeNull()
@@ -213,10 +228,9 @@ describe('the panel: counts, address, key, Download now / Email me (D3 A + D5 A)
     expect(key).toHaveAttribute('autocomplete', 'off')
     fireEvent.change(key, { target: { value: 'visitor-key-7f3a9c' } })
     expect(screen.getByTestId('download-now')).toBeEnabled()
-    // unticking the station file changes the count and the address
+    // unticking the station file changes the count
     fireEvent.click(screen.getByTestId(`download-tick-${STATION.id}`))
     expect(screen.getByTestId('download-totals')).toHaveTextContent('6 files · about 375 KB.')
-    expect(screen.getByTestId('download-address').textContent).toContain(`picks=${GRID.id},${REPORT.id}`)
     fireEvent.click(screen.getByTestId('download-now'))
     await waitFor(() => expect(screen.getByTestId('download-result')).toHaveTextContent('Downloading'))
     const body = posted('/api/download/prepare')[0]
@@ -228,11 +242,9 @@ describe('the panel: counts, address, key, Download now / Email me (D3 A + D5 A)
     expect(urls[1]).toBe('hcdp_hurricane-lowell_2026-09-06_2026-09-08.zip')
     expect(screen.getByTestId('download-result')).toHaveTextContent('Your download has started: hcdp_hurricane-lowell_2026-09-06_2026-09-08.zip')
     expect(screen.getByTestId('download-result')).toHaveTextContent('with README.md inside')
-    expect(screen.getByTestId('download-result-analyze')).toHaveAttribute('href', PLAN.analyze_url)
-    expect(screen.getByTestId('download-analyze')).toHaveAttribute('target', '_blank')
+    expect(screen.queryByTestId('download-result-analyze')).toBeNull()
     // the key is in its field and nowhere else on the page
     expect(document.body.textContent).not.toContain('visitor-key-7f3a9c')
-    expect(screen.getByTestId('download-address').textContent).not.toContain('visitor-key')
     click.mockRestore()
   })
 
@@ -300,7 +312,7 @@ describe('the Access Data AI line (D1 D; on Export Data since 18 Oct)', () => {
     at(<ExportData />, '/data/export')
     const input = screen.getByTestId('access-ai-input')
     expect(input).toHaveAttribute('placeholder', ACCESS_PLACEHOLDER)
-    expect(ACCESS_PLACEHOLDER).toBe('Tell me what the data is for and I will tick it')
+    expect(ACCESS_PLACEHOLDER).toBe('Describe the data you are looking for')
     // the line sits at the very top of the page, before the heading
     const line = screen.getByTestId('access-ai-line')
     const h1 = screen.getByRole('heading', { level: 1, name: 'Export Data' })
@@ -328,8 +340,91 @@ describe('the Access Data AI line (D1 D; on Export Data since 18 Oct)', () => {
     // the full package opens the drawer on the same plan — no second planner call
     fireEvent.click(screen.getByTestId('access-ai-package'))
     const drawer = await screen.findByTestId('download-drawer')
-    expect(within(drawer).getByTestId('download-reading')).toHaveTextContent(READING)
+    expect(within(drawer).getByTestId('download-reading')).toHaveValue(READING)
     expect(posted('/api/download/plan')).toHaveLength(1)
+  })
+
+  it('names the two stages while it works, then offers two requests and a sentence with a blank (12 Nov)', async () => {
+    // a server that names its stages: the stream the plan route sends with Accept: text/event-stream
+    const enc = new TextEncoder()
+    const NEXT = { ...PLAN, followups: ['Give me rainfall data for Kauaʻi for all of September 2026', 'Give me all possible rainfall data for Kauaʻi'], fill: { before: 'Give me', after: 'for Kauaʻi' } }
+    let release
+    const gate = new Promise((r) => { release = r })
+    const asks = []
+    global.fetch = vi.fn(async (url, init = {}) => {
+      if (String(url) !== '/api/download/plan') return { ok: true, status: 200, json: async () => ({}) }
+      asks.push({ accept: init.headers.Accept, ...JSON.parse(init.body) })
+      const chunks = [`event: stage\ndata: {"stage": "determining"}\n\n`, `event: stage\ndata: {"stage": "preparing"}\n\n`, `event: plan\ndata: ${JSON.stringify(NEXT)}\n\n`]
+      let i = 0
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'text/event-stream; charset=utf-8' }),
+        body: { getReader: () => ({ read: async () => { if (i === 2) await gate; return i < chunks.length ? { value: enc.encode(chunks[i++]), done: false } : { value: undefined, done: true } } }) } }
+    })
+    at(<AccessDataLine onPrefill={() => {}} />, '/data/export')
+    fireEvent.change(screen.getByTestId('access-ai-input'), { target: { value: ASK } })
+    fireEvent.click(screen.getByTestId('access-ai-prepare'))
+    expect(screen.getByTestId('access-ai-working')).toHaveTextContent('Determining what data you need...')
+    await waitFor(() => expect(screen.getByTestId('access-ai-working')).toHaveTextContent('Preparing your data...'))
+    expect(STAGE_TEXT).toEqual({ determining: 'Determining what data you need...', preparing: 'Preparing your data...' })
+    release()
+    expect(await screen.findByTestId('access-ai-reading')).toHaveTextContent(READING)       // then how the request was read
+    expect(asks[0].accept).toBe('text/event-stream')
+    // two whole requests one click away, and a sentence with a blank
+    expect(screen.getAllByTestId('access-ai-followup').map((b) => b.textContent)).toEqual(NEXT.followups)
+    const fill = screen.getByTestId('access-ai-fill')
+    expect([...fill.querySelectorAll('span')].map((x) => x.textContent)).toEqual(['Give me', 'for Kauaʻi'])     // the blank sits between the two halves
+    expect(screen.getByTestId('access-ai-fill-input')).toHaveAttribute('placeholder', 'type what you want')
+    expect(screen.getByTestId('access-ai-fill-go')).toBeDisabled()
+    // a click on a suggestion is a new request with those words
+    fireEvent.click(screen.getAllByTestId('access-ai-followup')[1])
+    await waitFor(() => expect(asks).toHaveLength(2))
+    expect(asks[1].ask).toBe('Give me all possible rainfall data for Kauaʻi')
+    expect(screen.getByTestId('access-ai-input')).toHaveValue('Give me all possible rainfall data for Kauaʻi')
+    await screen.findByTestId('access-ai-reading')
+    // the blank: what the visitor types goes between the two halves
+    fireEvent.change(screen.getByTestId('access-ai-fill-input'), { target: { value: 'daily temperature maps for last week' } })
+    fireEvent.submit(screen.getByTestId('access-ai-fill'))
+    await waitFor(() => expect(asks).toHaveLength(3))
+    expect(asks[2].ask).toBe('Give me daily temperature maps for last week for Kauaʻi')
+  })
+
+  it('reads a staged stream, a stream that ends in an error, and a plain reply (planApi)', async () => {
+    const enc = new TextEncoder()
+    const stream = (text, cut = 37) => { const b = enc.encode(text); let i = 0; return { body: { getReader: () => ({ read: async () => (i < b.length ? { value: b.slice(i, (i += cut)), done: false } : { done: true }) }) } } }
+    const stages = []
+    // split anywhere, even inside a multi-byte letter: the plan still arrives whole
+    const plan = await readPlanStream(stream(`event: stage\ndata: {"stage": "determining"}\n\nevent: stage\ndata: {"stage": "preparing"}\n\nevent: plan\ndata: ${JSON.stringify(PLAN)}\n\n`), (s) => stages.push(s))
+    expect(stages).toEqual(['determining', 'preparing']); expect(plan.place).toBe('Kauaʻi')
+    await expect(readPlanStream(stream('event: stage\ndata: {"stage": "determining"}\n\nevent: error\ndata: {"status": 503, "detail": "The AI planner did not answer in time."}\n\n'))).rejects.toThrow('The AI planner did not answer in time.')
+    // a server that names no stages (a plain JSON reply): both lines are still shown, in order
+    const seen = []
+    expect((await planWithStages({ ask: ASK }, (s) => seen.push(s), { minMs: 0 })).ask).toBe(ASK)
+    expect(seen).toEqual(['determining', 'preparing'])
+    // the edited description travels only when there is one
+    await fetchPlan({ ask: ASK, description: 'all of September' })
+    expect(posted('/api/download/plan').at(-1)).toEqual({ ask: ASK, hints: {}, context: {}, extra: '', previous: [], description: 'all of September' })
+  })
+
+  it('follows a description confirmed in the panel: the reading here and the Export form change with it (12 Nov)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-13T12:00:00-10:00'))
+    at(<ExportData />, '/data/export')
+    await waitFor(() => expect(screen.getByTestId('export-start')).toHaveValue('2025-10'))
+    fireEvent.change(screen.getByTestId('access-ai-input'), { target: { value: ASK } })
+    fireEvent.click(screen.getByTestId('access-ai-prepare'))
+    await screen.findByTestId('access-ai-reading')
+    await waitFor(() => expect(screen.getByTestId('export-start')).toHaveValue('2026-09-06'))
+    fireEvent.click(screen.getByTestId('access-ai-package'))
+    const drawer = await screen.findByTestId('download-drawer')
+    const EDITED = 'You asked for Hurricane Lowell rainfall data. I read this as the first week of September 2026 on Kauaʻi; I ticked the daily rainfall maps.'
+    const WEEK = { ...GRID, id: 'grid-rainfall-day-wk777', label: 'Daily rainfall maps, 1–7 Sep 2026, Kauaʻi', start: '2026-09-01', end: '2026-09-07', count: 14 }
+    planReply = (body) => (body.description ? { ...PLAN, reading: EDITED, items: [WEEK], dropped: [] } : PLAN)
+    fireEvent.change(within(drawer).getByTestId('download-reading'), { target: { value: EDITED } })
+    fireEvent.click(within(drawer).getByTestId('download-confirm-submit'))
+    await waitFor(() => expect(within(drawer).getByTestId(`download-tick-${WEEK.id}`)).toBeChecked())
+    // the page behind the panel says the same thing
+    expect(screen.getByTestId('access-ai-reading')).toHaveTextContent(EDITED)
+    await waitFor(() => expect(screen.getByTestId('export-start')).toHaveValue('2026-09-01'))
+    expect(screen.getByTestId('export-end')).toHaveValue('2026-09-07')
   })
 
   it('tells the visitor when the plan fails, and the form stays usable', async () => {
@@ -344,14 +439,47 @@ describe('the Access Data AI line (D1 D; on Export Data since 18 Oct)', () => {
 describe('the /download page (D2 A: a page of its own)', () => {
   it('plans from ?ask= and ticks the items ?picks= names', async () => {
     at(<Routes><Route path="/download" element={<DownloadPage />} /></Routes>, `/download?ask=${encodeURIComponent(ASK)}&picks=${SE.id},${REPORT.id}`)
-    expect(screen.getByRole('heading', { level: 1, name: 'AI-prepared download' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'HCDP AI-Prepared Data Download' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Confirm the data you are requesting' })).toBeInTheDocument()
     await screen.findByTestId('download-reading')
     expect(posted('/api/download/plan')[0].ask).toBe(ASK)
     expect(screen.getByTestId(`download-tick-${SE.id}`)).toBeChecked()
     expect(screen.getByTestId(`download-tick-${REPORT.id}`)).toBeChecked()
     expect(screen.getByTestId(`download-tick-${GRID.id}`)).not.toBeChecked()
     expect(screen.getByTestId('download-totals')).toHaveTextContent('6 files')
-    expect(screen.getByTestId('download-ask')).toHaveTextContent(ASK)
+    expect(screen.queryByTestId('download-ask')).toBeNull()
+  })
+
+  it('lets the visitor edit how the request was read; Submit re-plans and refreshes the ticked boxes (12 Nov)', async () => {
+    at(<DownloadPanel ask={ASK} context={{ path: '/data/export' }} />)
+    const box = await screen.findByTestId('download-reading')
+    expect(box.tagName).toBe('TEXTAREA'); expect(box).toHaveValue(READING)
+    expect(screen.getByTestId('download-confirm-submit')).toBeDisabled()                    // nothing to send until the words change
+    expect(screen.getByTestId('download-confirm-hint')).toHaveTextContent('Edit the text, then Submit to update the ticked boxes below.')
+    fireEvent.click(screen.getByTestId(`download-tick-${SE.id}`))                           // a tick of the visitor's own
+    expect(screen.getByTestId(`download-tick-${SE.id}`)).toBeChecked()
+    // the edit: the whole month, and only the maps
+    const EDITED = 'You asked for Hurricane Lowell rainfall data. I read this as the whole of September 2026 on Kauaʻi; I ticked the daily rainfall maps only.'
+    const MONTH = { ...GRID, id: 'grid-rainfall-day-sep999', label: 'Daily rainfall maps, 1–30 Sep 2026, Kauaʻi', start: '2026-09-01', end: '2026-09-30', count: 60, bytes: 2400000 }
+    planReply = (body) => (body.description ? { ...PLAN, reading: EDITED, items: [MONTH, { ...STATION, ticked: false }], dropped: [] } : PLAN)
+    fireEvent.change(box, { target: { value: EDITED } })
+    expect(screen.getByTestId('download-confirm-submit')).toBeEnabled()
+    fireEvent.click(screen.getByTestId('download-confirm-submit'))
+    await waitFor(() => expect(screen.getByTestId(`download-tick-${MONTH.id}`)).toBeChecked())
+    const sent = posted('/api/download/plan').at(-1)
+    expect(sent.ask).toBe(ASK); expect(sent.description).toBe(EDITED); expect(sent.previous).toEqual([])
+    // the boxes are the new plan's own ticks: the visitor's earlier tick is gone with the old list
+    expect(screen.queryByTestId(`download-tick-${SE.id}`)).toBeNull()
+    expect(screen.getByTestId(`download-tick-${STATION.id}`)).not.toBeChecked()
+    expect(screen.getByTestId('download-totals')).toHaveTextContent('60 files')
+    expect(screen.getByTestId('download-reading')).toHaveValue(EDITED)
+    expect(screen.getByTestId('download-confirm-submit')).toBeDisabled()
+    // a failed re-plan keeps the list and says so
+    planReply = () => new Error('The AI planner did not answer in time.')
+    fireEvent.change(screen.getByTestId('download-reading'), { target: { value: EDITED + ' Add the station data.' } })
+    fireEvent.click(screen.getByTestId('download-confirm-submit'))
+    expect(await screen.findByTestId('download-replan-error')).toHaveTextContent('The AI planner did not answer in time.')
+    expect(screen.getByTestId(`download-tick-${MONTH.id}`)).toBeChecked()
   })
 
   it('its ?ask= is the package address, not a question for the assistant (only /?ask= asks on arrival)', async () => {

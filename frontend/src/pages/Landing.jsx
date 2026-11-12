@@ -4,7 +4,6 @@ import { Instagram, Mail, ChevronDown } from 'lucide-react'
 import { SIDEBAR } from '../site/nav'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip'
 import AssistantPanel from '../assistant/AssistantPanel'
-import ProvenanceLine from '../components/ProvenanceLine'
 import { useAssistant } from '../assistant/AssistantProvider'
 import { cn } from '../lib/utils'
 import MapBackdrop, { OCEAN, useIsDark } from '../components/MapBackdrop'
@@ -105,8 +104,8 @@ export default function Landing() {
             <div data-testid="landing-assistant" ref={assistantRef}>
               <AssistantPanel glass />
             </div>
-            {/* OS12 (LM7 B, 11 Nov): what the box draws on, how recent, and How to cite */}
-            <ProvenanceLine />
+            {/* 12 Nov 2026 (the owner): the line under the box ("HCDP climate maps and Hawaiʻi Mesonet data · daily maps to
+                … · How to cite", OS12 of 11 Nov) is removed. "How to cite" stays in the sidebar and under About. */}
           </div>
         </section>
         <Sidebar />

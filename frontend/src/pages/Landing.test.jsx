@@ -35,6 +35,19 @@ describe('Landing hero', () => {
   })
 })
 
+describe('Landing hero, 12 Nov 2026', () => {
+  it('has no line under the Ask AI box about the data, the newest daily map and How to cite (removed at the owner’s word)', () => {
+    renderLanding()
+    const hero = screen.getByTestId('landing-hero')
+    expect(screen.queryByTestId('provenance-line')).toBeNull()
+    expect(hero.textContent).not.toMatch(/HCDP climate maps and Hawaiʻi Mesonet data/)
+    expect(hero.textContent).not.toMatch(/daily maps to/)
+    expect(hero.textContent).not.toMatch(/How to cite/i)
+    // "How to cite" is still one click away, in the sidebar
+    expect(screen.getAllByRole('link', { name: /how to cite/i }).length).toBeGreaterThan(0)
+  })
+})
+
 describe('Landing sidebar', () => {
   it('has the portal’s five coloured buttons and a sixth, white, rainbow-outlined door to the AI data analysis tool', () => {
     renderLanding()

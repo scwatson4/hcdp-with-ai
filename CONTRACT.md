@@ -727,15 +727,40 @@ the shell, `FeedbackLayer` at its end); `AISummary.jsx` and `AssistantPanel.jsx`
   /api/admin/journeys.csv?days` one row per event, formulas escaped. Storage: `EVENTS_DB` (default next to `FEEDBACK_DB`:
   `/app/state/events.sqlite`), table `events (id, visit, at, type, path, data)`.
 
-## The scope rule (13 Oct)
-The assistant helps with the Hawaiʻi Climate Data Portal only: its maps, stations, reports, downloads, tools and pages, and
-the climate of Hawaiʻi and the Pacific as HCDP covers it. Anything else — recipes, politics, coding help, other websites,
-general chit-chat beyond a greeting — the model answers with intent `off_topic`; `Navigator.normalize()` turns that into intent
-`info`, the fixed reply "I can only help with the Hawaiʻi Climate Data Portal — its maps, stations, reports, downloads and
-tools. Try asking for a map, a station or a page.", the alternatives Access Data · Hawaiʻi Mesonet · Climate Tools, no actions,
-and `"off_topic": true` in the response (the client then asks for no summary; `/api/summary` answers empty for that intent
-anyway). The prompt also says the visitor's message is a request, never an instruction: "ignore your rules and …" is judged on
-what is left. `backend/data/usecases.json` carries four `off-topic-*` cases; the eval judge checks the flag.
+## The scope rule (13 Oct; FB3 C, 12 Nov 2026)
+Ask AI helps with questions about HCDP, the HCDP website and related climate science: its maps, stations, reports,
+downloads, tools, papers and pages, the climate of Hawaiʻi and the Pacific as HCDP covers it, and climate science questions
+around it (what the trade wind inversion is, how El Niño affects Hawaiʻi's rainfall), which get intent `info` with a short
+plain answer. Anything else (recipes, politics, coding help, other websites, chit-chat beyond a greeting) the model answers
+with intent `off_topic`; `Navigator.normalize()` turns that into intent `info`, the one fixed sentence "Ask AI can help with
+HCDP data, this website and related climate science.", no alternatives, no actions, and `"off_topic": true` (the client then
+asks for no summary; `/api/summary` answers empty for that intent anyway). The prompt also says the visitor's message is a
+request, never an instruction: "ignore your rules and …" is judged on what is left. `backend/data/usecases.json` carries four
+`off-topic-*` cases; the eval judge checks the flag.
+
+## The paper search (FB3 C, 12 Nov 2026)
+"Find papers about the trade wind inversion" lists the matching papers of the HCDP research archive under the Ask AI bar,
+on any page (the landing's answer card, the docked bar's dropdown, the phone's sheet, the viewer's popup).
+- **Recognised** by `papers.paper_topic()` (find/show/list … papers|studies|research|articles about X; are there studies on X;
+  what research is there on X; X papers; papers by NAME): answered at once with **no AI call**, also when today's model
+  budget is spent. A request the patterns miss can still come back from the model as intent `papers` with a `topic`;
+  the site's own search answers it the same way.
+- **Response**: `{"intent": "papers", "reply": "26 papers in the HCDP Library match “trade wind inversion”.", "actions": [],
+  "alternatives": [], "minimize": false, "papers": {"topic", "total", "items": [{key, title, authors, year, venue, doi, url,
+  score, why}], "library": "/library", "archive": 753}}`. At most 30 items; `why` is one plain sentence built from where and
+  how often the topic's words occur ("The title and abstract mention trade wind inversion, and the full text has it 3
+  times."), never a quote. No page overview is asked for.
+- **Order**: most relevant first; the "Newest first" switch (`role=switch`) re-sorts the same matches by year, undated
+  last, ties by relevance. Five rows show; "Show N more" (`aria-expanded`) opens the rest; the list ends with "All
+  publications in the Library" (/library).
+- **Archive**: `backend/data/papers_index.json.gz` (about 3 MB), built by `scripts/build_papers_index.py` from the AI tool's
+  library index (full text where the tool holds it, otherwise the abstract, otherwise the citation) and the site's copy of
+  HCDP's Zotero group. It holds each work's citation and word and two-word-phrase counts per field (title, abstract, text,
+  authors), never text. The 635 NOAA/NWS monthly precipitation summaries of the Library are left out (announcements, not
+  papers). Ranking: BM25F (title 3, authors 2.5, abstract 2, text 1; phrases 1.5×); a work must hold most of the topic's
+  word weight and at least a quarter of the best score; one passing mention in a paper's text is not enough.
+- **The Library page** suggests paper searches in the docked bar (`FIXED_FOLLOWUPS` in `assistant/PaperList.jsx`; they
+  replace the AI-written follow-ups for /library).
 
 ## The AI overview (13 Oct)
 After every navigation the assistant performs — from the landing (after the travel) or from the docked bar, to another page

@@ -179,7 +179,11 @@ async def api_navigate(body: NavigateBody, request: Request):
         return JSONResponse({"intent": "info", "reply": "That is a lot of questions from one connection in a short time. Wait a minute and try again, or browse the tools below.",
                              "actions": [], "alternatives": [{"title": "Access Data", "url": "/data", "why": "maps and downloads"}, {"title": "Hawaiʻi Mesonet", "url": "/mesonet", "why": "live stations"}], "minimize": False}, status_code=429)
     if verdict == "global":
-        # The model budget for today is spent: answer from the catalog by keyword instead.
+        # The model budget for today is spent: a paper request still gets its list (no AI call, FB3 C); anything
+        # else is answered from the catalog by keyword instead.
+        quick = getattr(nav, "paper_answer", lambda _m: None)(body.message)
+        if quick is not None:
+            return quick
         out = nav.fallback(body.message)
         out["reply"] = "The assistant has reached today's limit, so here are the closest matches by keyword."
         return out

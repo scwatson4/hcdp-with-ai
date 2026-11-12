@@ -430,10 +430,29 @@ class PlannerLLM:
         t0 = time.monotonic()
         self.stats["calls"] += 1
         last = None
+        # 12 Nov: a call that stalls before the model has written anything is tried once more (seen on the gateway: a first
+        # call that never started, and the next one answering in 7 s). Once the plan has started arriving there is no retry.
+        started = {"yes": False, "again": False}
+        first = on_first_token
+
+        def on_first_token_seen():
+            started["yes"] = True
+            if first is not None:
+                first()
+
+        if first is not None:
+            on_first_token = on_first_token_seen
         for model in [m for m in (self.model, self.fallback_model) if m]:
             for kw in self._attempts(model, msgs):
                 try:
-                    text, u = self._answer(kw, on_first_token, t0)
+                    try:
+                        text, u = self._answer(kw, on_first_token, t0)
+                    except Exception as stall:  # noqa: BLE001
+                        if type(stall).__name__ not in ("APITimeoutError", "APIConnectionError") or started["yes"] or started["again"]:
+                            raise
+                        started["again"] = True
+                        self.stats["retries"] = self.stats.get("retries", 0) + 1
+                        text, u = self._answer(kw, on_first_token, time.monotonic())
                     self.stats["last_ms"] = int((time.monotonic() - t0) * 1000)
                     self.stats["last_model"] = model
                     if u is not None:

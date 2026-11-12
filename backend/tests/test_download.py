@@ -655,3 +655,33 @@ def test_the_planner_model_says_when_it_starts_writing_the_plan():
     # the planner passes the callback only to a model client that takes one
     planner, fake = make_planner(LOWELL_RAW)
     assert planner.plan("rain from Lowell", RANGES, on_first_token=lambda: told.append("x"))["event"] == "Hurricane Lowell" and "x" not in told
+
+
+def test_a_planner_call_that_stalls_before_writing_anything_is_tried_once_more():
+    from types import SimpleNamespace as NS
+    from llm import PlannerLLM
+
+    class APITimeoutError(Exception):
+        pass
+
+    calls = {"n": 0}
+
+    class Completions:
+        def __init__(self, fail_times):
+            self.fail_times = fail_times
+
+        def create(self, **kw):
+            calls["n"] += 1
+            if calls["n"] <= self.fail_times:
+                raise APITimeoutError("stalled")
+            return iter([NS(choices=[NS(delta=NS(content='{"reading": "second try", "items": []}'))], usage=None)])
+
+    llm = PlannerLLM(base_url="http://example.invalid/v1", api_key="k", model="m", fallback_model="m")
+    llm._client = NS(chat=NS(completions=Completions(1)))
+    told = []
+    assert llm.complete("system", "user", on_first_token=lambda: told.append(1)) == {"reading": "second try", "items": []}
+    assert calls["n"] == 2 and told == [1] and llm.stats["retries"] == 1 and llm.stats["errors"] == 0
+    # two stalls in a row: the planner gives up, and the route says it did not answer
+    calls["n"] = 0
+    llm._client = NS(chat=NS(completions=Completions(5)))
+    assert llm.complete("system", "user", on_first_token=lambda: None) is None and calls["n"] == 2 and llm.stats["errors"] == 1

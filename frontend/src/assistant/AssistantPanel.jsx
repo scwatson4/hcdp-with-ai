@@ -298,7 +298,9 @@ export function AskBar({ docked = false, glass = false, onChipsState = null, inS
   // goes), so the destination's follow-ups can start cycling with no user action; a click back in freezes them again.
   // OS41: how the question came about, for the Journeys page (spoken, an example or a follow-up taken as it was, or typed)
   const viaOf = (t) => (voiceRef.current ? 'voice' : tagOf.has(t) ? 'example' : (followups || []).includes(t) ? 'followup' : 'typed')
-  const sendText = (t, via) => { voiceRef.current = false; if (docked) { setText(''); inputRef.current?.blur() } send(t, { docked, inPlace: mini, via }) }
+  // A sent question closes the suggestion list until the visitor types again: on the landing page the text stays in the
+  // field, and an open list would cover the first line of the answer (review, 2 Dec 2026).
+  const sendText = (t, via) => { voiceRef.current = false; setDismissed(true); if (docked) { setText(''); inputRef.current?.blur() } send(t, { docked, inPlace: mini, via }) }
   const stopListening = (keep = true) => { const r = recRef.current; if (!r) return; r.keep = keep; try { r.stop() } catch { /* ended */ } }
   const submit = (e) => { e?.preventDefault(); if (opensSheet) { openSheet(); return } if (listening) stopListening(true); sendText(text, viaOf(text)) }
   const listen = () => {

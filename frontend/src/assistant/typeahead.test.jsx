@@ -210,4 +210,18 @@ describe('the typeahead listbox', () => {
     expect(navigateCalls()).toHaveLength(0)
     expect(screen.getByTestId('probe').textContent).toBe('/data')
   })
+
+  it('a question sent from the landing closes the list and keeps it closed while the answer shows; typing opens it again (review, 2 Dec 2026)', async () => {
+    renderApp('/')
+    await type('Lowell storm rain')
+    expect(screen.getByTestId('typeahead')).toBeInTheDocument()
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await tick(10)
+    expect(screen.queryByTestId('typeahead')).toBeNull()
+    await tick(HOLD_MS + TRAVEL_MS + 500)                                // the answer is in, the text is still in the field
+    expect(input()).toHaveValue('Lowell storm rain')
+    expect(screen.queryByTestId('typeahead')).toBeNull()
+    await type('Lowell storm rainfall')
+    expect(screen.getByTestId('typeahead')).toBeInTheDocument()
+  })
 })

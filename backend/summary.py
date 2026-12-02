@@ -31,7 +31,7 @@ EMPTY = {"summary": "", "chunks": [], "cites": [], "more": [], "more_cites": [],
 NO_SUMMARY_INTENTS = {"off_topic", "analysis"}
 # FB4 (12 Nov 2026): /api/summary with this intent writes a viewer map's own overview (the click on "AI Overview").
 VIEWER_INTENT = "viewer"
-# The visitor clicked and watches "Writing an overview…": more time than an answer's overview (SUMMARY_TIMEOUT, 6 s), which
+# The visitor clicked and watches "Writing an overview…": more time than an answer's overview (SUMMARY_TIMEOUT, 15 s since 2 Dec 2026; 6 s before), which
 # the live route overran on 12 Nov (6.3 s, a timeout).
 VIEWER_TIMEOUT = float(os.environ.get("VIEWER_SUMMARY_TIMEOUT", "20"))
 

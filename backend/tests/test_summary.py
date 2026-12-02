@@ -211,3 +211,13 @@ def test_the_model_is_told_the_latest_dates_for_dated_followups():
     # the month boundary and New Year
     assert Summarizer(Navigator(None, load_catalog(), today=dt.date(2026, 1, 1)), llm).dates_line() == "Dates: today is 2026-01-01; the newest daily map is 2025-12-31 (yesterday); the newest monthly map and summary are for December 2025 (2025-12, the last complete month)."
     assert "2026-02-28 (yesterday)" in Summarizer(Navigator(None, load_catalog(), today=dt.date(2026, 3, 1)), llm).dates_line()
+
+
+def test_the_overview_waits_long_enough_for_the_route(monkeypatch):
+    # 2 Dec 2026: the route took 6.5-6.7 s for an overview; a 6 s timeout emptied it (the block vanished after
+    # "Writing an overview…" on the Mesonet and Climate Summary pages). The default must cover that with room to spare.
+    from llm import SummaryLLM
+    monkeypatch.delenv("SUMMARY_TIMEOUT", raising=False)
+    assert SummaryLLM(api_key="test").timeout >= 12
+    monkeypatch.setenv("SUMMARY_TIMEOUT", "9")
+    assert SummaryLLM(api_key="test").timeout == 9

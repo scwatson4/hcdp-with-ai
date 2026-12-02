@@ -260,7 +260,7 @@ FOLLOWUPS_SYSTEM = (
 
 class SummaryLLM:
     """The AI summary and follow-ups (13 Oct): always gpt-6-luna through the navigator's route, like the narration,
-    with a 6-second timeout (the live route answers in 2.8–4.4 s). `complete` returns the parsed JSON object or None; any
+    with a 15-second timeout (the route answered in 2.8–4.4 s on 13 Oct, 6.5–6.7 s on 2 Dec 2026). `complete` returns the parsed JSON object or None; any
     failure means the caller answers empty (the client then keeps its reply strip). The token budget (800) covers the
     summary, the "more" sentences and the follow-ups with room for the model's reasoning tokens."""
 
@@ -268,7 +268,9 @@ class SummaryLLM:
         self.base_url = base_url or os.environ.get("NAVIGATOR_API_BASE") or DEFAULT_BASE
         self.api_key = api_key if api_key is not None else (os.environ.get("NAVIGATOR_API_KEY") or os.environ.get("AZURE_OPENAI_API_KEY", ""))
         self.model = model or os.environ.get("SUMMARY_MODEL") or os.environ.get("NARRATION_MODEL") or "gpt-6-luna"
-        self.timeout = float(timeout if timeout is not None else os.environ.get("SUMMARY_TIMEOUT", "6"))
+        # 2 Dec 2026: 15 s (was 6). The route now takes 6.5-6.7 s for an overview (220-245 reasoning tokens), so 6 s timed out on
+        # most answers (13 of 23 on the preview) and the overview vanished after "Writing an overview…".
+        self.timeout = float(timeout if timeout is not None else os.environ.get("SUMMARY_TIMEOUT", "15"))
         # Measured on the live route (13 Oct): the answer runs 290–450 completion tokens, 110–270 of them reasoning, so a 480
         # cap truncated the JSON now and then (a ValueError, an empty overview). 800 leaves room for a long think.
         self.max_completion_tokens = int(max_completion_tokens or os.environ.get("SUMMARY_MAX_TOKENS", "800"))

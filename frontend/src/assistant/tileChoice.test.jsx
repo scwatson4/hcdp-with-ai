@@ -149,5 +149,6 @@ describe('did-you-mean tiles (R5 C)', () => {
     const caption = within(tiles[2]).getByText('ranch drought conditions')
     expect(caption.className).not.toMatch(/line-clamp/)
     expect(caption.parentElement.className).not.toContain('absolute')   // the words are in the flow, so the tile can grow
+    tiles.forEach((t) => expect(t.querySelector('h3').parentElement.className).toContain('hcdp-tile-text'))   // the words' own dark backing (owner, 2 Dec 2026)
   })
 })

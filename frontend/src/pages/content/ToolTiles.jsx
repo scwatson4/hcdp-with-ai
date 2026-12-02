@@ -53,7 +53,10 @@ export function ToolTile({ tool, headingLevel = 2, onSelect = null, compact = fa
       <div aria-hidden="true" className="absolute inset-0" style={{ backgroundImage: TILE_SCRIM }} data-testid="tile-scrim" />
       {/* 2 Dec 2026: a compact tile's words are in the flow, so on a narrow tile it grows taller instead of cutting them off */}
       {compact && <span aria-hidden="true" className="col-start-1 row-start-1 block aspect-[3/2]" />}
-      <div className={cn('text-left text-white', compact ? 'relative col-start-1 row-start-1 px-[10%] pb-3 pt-[10%]' : 'absolute left-[10%] top-[10%] w-[80%]')} style={TEXT_SHADOW}>
+      {/* 2 Dec 2026 (the owner: "add more contrast"): the words carry their own dark backing (hcdp-tile-text, globals.css),
+          60 % black under the whole block, whatever its height, fading out below it, so white text holds at 4.5:1 or more on
+          any picture; the text sits where it did (10 % in from the top and left edges) */}
+      <div className={cn('hcdp-tile-text text-left text-white', compact ? 'relative col-start-1 row-start-1 px-[10%] pb-3 pt-[10%]' : 'absolute inset-x-0 top-0 px-[10%] pb-3 pt-[6.667%]')} style={TEXT_SHADOW}>
         <Heading id={`${id}name`} className={cn('ml-[5px] font-bold text-white', compact ? 'text-[15px] leading-[1.2] sm:text-[16px]' : 'text-[1.4rem] leading-[1.2]', live && 'underline-offset-4 group-hover:underline')}>
           {name}
           {soon && ' (Coming soon)'}

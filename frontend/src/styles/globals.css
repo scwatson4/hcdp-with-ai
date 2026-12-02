@@ -1143,3 +1143,9 @@ html.hcdp-scroll-lock, html.hcdp-scroll-lock body { overflow: hidden; overscroll
 }
 @keyframes hcdp-mic-pulse { from { transform: scale(1); opacity: 0.9; } to { transform: scale(1.45); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .hcdp-mic-live::after { animation: none; opacity: 0.6; } }
+
+/* The picture tiles' words (ToolTiles.jsx, 2 Dec 2026, the owner: "add more contrast between the text and the background"):
+   a backing that belongs to the text block — 60 % black behind the whole block, then a 1.75rem fade to clear below it —
+   so white text keeps at least 4.5:1 over the brightest pixel of any picture (white under 60 % black is about 5.7:1). */
+.hcdp-tile-text { background: rgba(0, 0, 0, 0.6); }
+.hcdp-tile-text::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 1.75rem; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0)); pointer-events: none; }

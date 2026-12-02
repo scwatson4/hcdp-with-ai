@@ -14,8 +14,8 @@ from navigator import Navigator, load_catalog  # noqa: E402
 from summary import EMPTY, Summarizer, clean_cited, clean_followups, clean_summary, empty_summary, extract_cites, page_hint, split_sentences  # noqa: E402
 
 LOWELL = "https://www.hawaii.edu/climate-data-portal/hurricane-lowell/"
-THREE = "You asked for the Hurricane Lowell report. This section tells the story of the storm, 6 to 8 September 2026, with its official HCDP links and viewer maps. Open the report or a rainfall map for 7 September below."
-CITED = "You asked for the Hurricane Lowell report. [1] This section tells the story of the storm, 6 to 8 September 2026, with its official HCDP links and viewer maps. [1, 2] Open the report or a rainfall map for 7 September below."
+THREE = "This is HCDP's Hurricane Lowell report. This section tells the story of the storm, 6 to 8 September 2026, with its official HCDP links and viewer maps. Open the report or a rainfall map for 7 September below."
+CITED = "This is HCDP's Hurricane Lowell report. [1] This section tells the story of the storm, 6 to 8 September 2026, with its official HCDP links and viewer maps. [1, 2] Open the report or a rainfall map for 7 September below."
 MORE = "The official links card lists the report, the Mesonet viewer and two UH News stories. [1][2] Day chips open the viewer on 6, 7 and 8 September. The peak-day button opens Kauaʻi's rainfall for 7 September. [9]"
 FOLLOWUPS = ["Show me the daily rainfall map for 7 September", "Where can I download these station totals?", "Take me to the Lowell Mesonet viewer"]
 EMPTY_OUT = {"summary": "", "chunks": [], "cites": [], "more": [], "more_cites": [], "sources": [], "followups": []}
@@ -100,7 +100,7 @@ def test_summary_is_grounded_split_into_chunks_with_catalog_sources_and_validate
 
 
 def test_viewer_summary_tells_the_model_what_the_map_shows_and_leads_with_visualize_data():
-    s, llm = make({"summary": "You asked for Kauaʻi's rain on 7 September. The map shows that day's gridded rainfall. Turn on the stations or change the date.", "followups": FOLLOWUPS})
+    s, llm = make({"summary": "This is Kauaʻi's rain on 7 September. The map shows that day's gridded rainfall. Turn on the stations or change the date.", "followups": FOLLOWUPS})
     out = s.summarize("rain on Kauai on Sept 7", "Taking you to the map.", "/viewer/rainfall/day/2026-09-07/kauai", "navigate")
     assert "The map shows: Rainfall, September 7, 2026, Kauaʻi" in llm.calls[0][1] and "Page kind: an interactive climate map" in llm.calls[0][1]
     assert out["sources"][0]["title"].startswith("Visualize Data") and out["sources"][1]["url"] == LOWELL   # Access Data's map tool (18 Oct)
@@ -221,3 +221,22 @@ def test_the_overview_waits_long_enough_for_the_route(monkeypatch):
     assert SummaryLLM(api_key="test").timeout >= 12
     monkeypatch.setenv("SUMMARY_TIMEOUT", "9")
     assert SummaryLLM(api_key="test").timeout == 9
+
+
+def test_the_overview_starts_with_the_page_not_the_ask_repeated_back():
+    # 2 Dec 2026 review: "You need daily rainfall data for Kauaʻi during Hurricane Lala." opened an overview
+    assert "never with the ask" in SUMMARY_SYSTEM and "restate" not in SUMMARY_SYSTEM
+    echo = ("You need daily rainfall data for Kauaʻi during Hurricane Lala. [1] This page explains HCDP's API for gridded maps "
+            "and station data. [1] Use the form to request an API token. [1]")
+    s, _ = make({"summary": echo, "more": "", "followups": []})
+    out = s.summarize("I need the daily rainfall data for Kauaʻi during Hurricane Lala", "", "/data/api", "navigate")
+    assert out["chunks"][0].startswith("This page explains") and len(out["chunks"]) == 2 and len(out["cites"]) == 2
+    s, _ = make({"summary": "You wanted the station data API documentation. [1] This page links to it. [1]", "more": "", "followups": []})
+    assert s.summarize("Open the station data API documentation", "", "/data/api")["chunks"] == ["This page links to it."]
+    s, _ = make({"summary": "You’re here to get daily rainfall data for Kauaʻi during Hurricane Lala. [1] This page explains HCDP's API. [1]", "more": "", "followups": []})
+    assert s.summarize("lala rain data", "", "/data/api")["chunks"] == ["This page explains HCDP's API."]
+    # a page sentence addressed to the visitor stays, and a lone sentence is never dropped
+    s, _ = make({"summary": "You can choose a date or island on this map. [1] It shows daily rainfall. [1]", "more": "", "followups": []})
+    assert s.summarize("rain map", "", "/data/api")["chunks"][0].startswith("You can choose")
+    s, _ = make({"summary": "You asked for the API page. [1]", "more": "", "followups": []})
+    assert s.summarize("api", "", "/data/api")["chunks"] == ["You asked for the API page."]

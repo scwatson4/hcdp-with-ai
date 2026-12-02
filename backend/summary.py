@@ -76,6 +76,8 @@ _MARK_RE = re.compile(r"\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\]")
 _MARK_AFTER_STOP_RE = re.compile(r"([.!?])((?:\s*\[\s*\d+(?:\s*[,;]\s*\d+)*\s*\])+)")
 
 
+# A sentence that repeats the visitor's ask back instead of saying what the page shows (2 Dec 2026).
+_ECHO_RE = re.compile(r"^\s*(?:\*\*)?you(?:(?:'ve|’ve| have)?\s+(?:asked|need(?:ed)?|want(?:ed)?|requested|were looking|are looking|came)\b|(?:'re|’re| are)\s+(?:here|looking)\b)", re.I)
 _BOLD_RE = re.compile(r"\*\*\s*([^*\n]{1,60}?)\s*\*\*")
 _B_OPEN, _B_CLOSE = "\x01", "\x02"
 
@@ -250,6 +252,10 @@ class Summarizer:
         """The model's {summary, more, followups} cleaned and aligned with the sources (None when it wrote no sentence)."""
         bold = [MAX_BOLD]
         chunks, cites = clean_cited(raw.get("summary"), MAX_WORDS, len(sources), bold)
+        # 2 Dec 2026: an overview starts with what the page shows; a first sentence that only repeats the ask back
+        # ("You need daily rainfall data for Kauaʻi during Hurricane Lala.") is dropped when another sentence follows.
+        if len(chunks) > 1 and _ECHO_RE.match(chunks[0]):
+            chunks, cites = chunks[1:], cites[1:]
         if not chunks:
             return None
         more, more_cites = clean_cited(raw.get("more"), MAX_MORE_WORDS, len(sources), bold)

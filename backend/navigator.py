@@ -442,6 +442,36 @@ def canonical_viewer_path(path: str) -> str | None:
     return v["canonical"] if v else None
 
 
+# 2 Dec 2026: the island an ask names, so the did-you-mean tiles and the alternatives keep it ("the drought map for Maui").
+_ISLAND_WORDS = [
+    (re.compile(r"\b(?:big island|hawaii island|island of hawaii)\b"), "hawaii"),
+    (re.compile(r"\bmaui\b"), "maui"), (re.compile(r"\boahu\b"), "oahu"), (re.compile(r"\bkauai\b"), "kauai"),
+    (re.compile(r"\bmolokai\b"), "molokai"), (re.compile(r"\blanai\b"), "lanai"),
+]
+
+
+def island_in(message: str) -> str | None:
+    """The one island an ask names (its viewer extent slug), or None when it names none or several. "Hawaiʻi" alone is the
+    state, not the island."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(message or "").lower())
+    t = re.sub(r"[\u0300-\u036f\u02bb\u02bc'‘’`]", "", t)
+    found = {slug for rx, slug in _ISLAND_WORDS if rx.search(t)}
+    return found.pop() if len(found) == 1 else None
+
+
+def with_island(path: str, island: str | None) -> str:
+    """A statewide viewer address moved to `island` (other addresses, and a viewer address already on an island, as they are)."""
+    if not island or not isinstance(path, str) or not path.startswith("/viewer/"):
+        return path
+    base, sep, query = path.partition("?")
+    v = parse_viewer_path(base)
+    if not v or v["extent"] != "statewide":
+        return path
+    moved = f"/viewer/{v['dataset']}/{v['period']}/{v['date']}/{island}" + (sep + query if sep else "")
+    return moved if valid_internal_path(moved) else path
+
+
 def describe_view(v: dict) -> str:
     """Python twin of urlGrammar.describeViewer: 'Rainfall, September 7, 2026, Kauaʻi'."""
     labels = {"statewide": "Statewide", "hawaii": "Hawaiʻi Island", "maui": "Maui", "molokai": "Molokaʻi", "lanai": "Lānaʻi", "oahu": "Oʻahu", "kauai": "Kauaʻi"}
@@ -746,6 +776,8 @@ Respond with ONLY a JSON object:
                 continue
             url = alt.get("url") or alt.get("path")
             url = direct_app_url(url) or url
+            if not re.search(r"statewide|all islands", str(alt.get("title") or "") + " " + str(alt.get("why") or ""), re.I):
+                url = with_island(url, island_in(message))   # 2 Dec 2026: the island of the ask stays on its map links
             if valid_internal_path(url or "") or self.allowed_url(url):
                 alternatives.append({"title": str(alt.get("title") or url)[:120], "url": url, "why": str(alt.get("why") or "")[:160]})
             if len(alternatives) == 4:
@@ -775,7 +807,7 @@ Respond with ONLY a JSON object:
         if destination:
             out["destination"] = destination   # R6 C (13 Oct): the wait line says "Opening {title}…" during the hold/travel
         if intent == "clarify":
-            options = self.resolve_options(raw.get("options"))
+            options = self.resolve_options(raw.get("options"), island=island_in(message))
             if options:
                 out["options"] = options   # R5 C (13 Oct): the did-you-mean tiles
         return out
@@ -826,7 +858,7 @@ Respond with ONLY a JSON object:
             return target
         return e["url"] if self.allowed_url(e.get("url")) else None
 
-    def resolve_option(self, item) -> dict | None:
+    def resolve_option(self, item, island: str | None = None) -> dict | None:
         """One did-you-mean option from the model — a catalog id, a path or a url, as a string or {id|path|url, why} —
         resolved to {id, kind, title, url, why}; None when it names nothing this site can open."""
         if isinstance(item, str):
@@ -851,6 +883,7 @@ Respond with ONLY a JSON object:
                 e = self.entry_for_url(ref)
         if not target:
             return None
+        target = with_island(target, island)   # 2 Dec 2026: "the drought map for Maui" offers maps that open Maui
         if e and e.get("title"):
             title = short_title(e["title"])
         elif target.startswith("/"):
@@ -861,12 +894,13 @@ Respond with ONLY a JSON object:
             why = str((e or {}).get("when_to_use") or "").strip()[:160]
         return {"id": (e or {}).get("id"), "kind": (e or {}).get("kind"), "title": title, "url": target, "why": why}
 
-    def resolve_options(self, items) -> list[dict]:
-        """2–4 distinct did-you-mean options (fewer than two is no choice → none)."""
+    def resolve_options(self, items, island: str | None = None) -> list[dict]:
+        """2–4 distinct did-you-mean options (fewer than two is no choice → none); a statewide map moves to `island` when the
+        ask named one."""
         out: list[dict] = []
         seen: set[str] = set()
         for item in items if isinstance(items, list) else []:
-            o = self.resolve_option(item)
+            o = self.resolve_option(item, island)
             if o and o["url"] not in seen:
                 seen.add(o["url"])
                 out.append(o)

@@ -360,6 +360,27 @@ def test_clarify_options_are_resolved_from_the_catalog_and_unknowns_dropped():
     assert "options" not in nav.normalize({"intent": "navigate", "reply": "x", "actions": [{"type": "navigate", "path": "/data"}], "alternatives": [], "options": ["lowell", "lala"]}, "x")
 
 
+def test_the_island_of_the_ask_stays_on_the_tiles_and_the_map_alternatives():
+    # 2 Dec 2026 review: "Where can I see the drought map for Maui?" offered SPI tiles that opened /…/statewide
+    from navigator import island_in, load_catalog, with_island
+    assert island_in("Where can I see the drought map for Maui?") == "maui" and island_in("rain on Oʻahu") == "oahu"
+    assert island_in("Kauaʻi during Hurricane Lala") == "kauai" and island_in("the Big Island") == "hawaii" and island_in("Hawaiʻi Island") == "hawaii"
+    assert island_in("drought in Hawaiʻi") is None and island_in("Maui and Oahu") is None and island_in("fire map") is None
+    assert with_island("/viewer/spi-3/month/2026-11/statewide", "maui") == "/viewer/spi-3/month/2026-11/maui"
+    assert with_island("/viewer/rainfall/day/2026-11-01/oahu", "maui") == "/viewer/rainfall/day/2026-11-01/oahu"   # already on an island
+    assert with_island("/mesonet", "maui") == "/mesonet" and with_island("/viewer/spi-3/month/2026-11/statewide", None).endswith("/statewide")
+    nav = Navigator(FakeLLM({}), load_catalog(), today=dt.date(2026, 12, 2))
+    raw = {"intent": "clarify", "reply": "Which drought view for Maui?", "actions": [],
+           "alternatives": [{"title": "Rainfall map", "url": "/viewer/rainfall/month/2026-11/statewide", "why": "rain"},
+                            {"title": "Statewide drought", "url": "/viewer/spi-3/month/2026-11/statewide", "why": "all islands"}],
+           "options": [{"id": "spi-3-map", "why": "short-term"}, {"id": "spi-12-map", "why": "long-term"}, {"path": "/viewer/spi-6/month/2026-11/statewide"}]}
+    out = nav.normalize(raw, "Where can I see the drought map for Maui?")
+    assert [o["url"] for o in out["options"]] == ["/viewer/spi-3/month/2026-11/maui", "/viewer/spi-12/month/2026-11/maui", "/viewer/spi-6/month/2026-11/maui"]
+    assert out["alternatives"][0]["url"] == "/viewer/rainfall/month/2026-11/maui"
+    assert out["alternatives"][1]["url"].endswith("/statewide")          # an alternative offered as statewide stays statewide
+    assert nav.normalize(raw, "Where can I see the drought map?")["options"][0]["url"].endswith("/statewide")
+
+
 def test_prompt_states_hcdps_rainfall_switch_at_1990():
     """Data-access audit, 20 Oct 2026: HCDP's summaries switch from the legacy to the new rainfall
     production at January 1990; a pre-1990 month is a legacy map, never a 404 on the new one."""

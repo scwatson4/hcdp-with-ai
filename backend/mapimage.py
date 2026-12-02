@@ -106,10 +106,14 @@ def _encode(img: Image.Image, fmt: str) -> bytes:
     return buf.getvalue()
 
 
-def render_png(tif: Path, ramp: str = "viridis", width: int = 1200, lo_pct: float = 2, hi_pct: float = 98, bg: str | None = None, fmt: str = "png") -> bytes:
+def render_png(tif: Path, ramp: str = "viridis", width: int = 1200, lo_pct: float = 2, hi_pct: float = 98, bg: str | None = None, fmt: str = "png",
+               crop_bounds: tuple[float, float, float, float] | None = None) -> bytes:
     """`bg`: a hex colour (e.g. "bfe0f7") to fill no-data with — an "ocean" behind the islands; None keeps it transparent.
-    `fmt`: "png" or "webp" (about ten times smaller for these maps; R7 B)."""
-    a, mask = _read_grid(tif)
+    `fmt`: "png" or "webp" (about ten times smaller for these maps; R7 B). `crop_bounds` (west, south, east, north): the
+    island of a shared grid (2 Dec 2026: an SPI tile for Maui shows Maui, not the whole state)."""
+    a, mask = _read_grid(tif, crop_bounds)
+    if crop_bounds and not mask.any():   # nothing of the product inside the island box: the whole grid instead
+        a, mask = _read_grid(tif)
     vals = a[mask]
     if vals.size == 0:
         raise ValueError("grid has no data")

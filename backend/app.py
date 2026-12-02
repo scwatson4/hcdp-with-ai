@@ -384,10 +384,12 @@ async def api_map_png(dataset: str, period: str, date: str, extent: str = "state
         raise HTTPException(400, "bg must be a 6-digit hex colour")
     path = await fetch_raster(dataset, period, date, extent)
     png_dir = CACHE_DIR / "png"; png_dir.mkdir(parents=True, exist_ok=True)
-    out = png_dir / f"{path.stem}_{w}_{ramp}{"_" + bg if bg else ""}.{fmt}"
+    # 2 Dec 2026: a shared grid (a statewide-only product, Maui County) is cropped to the island asked for, as the og image is
+    crop = ISLAND_BOUNDS.get(extent) if extent != "statewide" and (dataset in STATEWIDE_ONLY or EXTENTS[extent] == "mn") else None
+    out = png_dir / f"{path.stem}_{w}_{ramp}{"_" + bg if bg else ""}{"_" + extent if crop else ""}.{fmt}"
     if not out.exists():
         try:
-            data = await run_in_threadpool(render_png, path, ramp, w, 2, 98, bg or None, fmt)
+            data = await run_in_threadpool(render_png, path, ramp, w, 2, 98, bg or None, fmt, crop)
         except ValueError:
             raise HTTPException(404, "no data in that map") from None
         tmp = out.with_name(f"{out.stem}.{uuid.uuid4().hex}.part"); tmp.write_bytes(data); tmp.replace(out)

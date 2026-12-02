@@ -105,6 +105,13 @@ def test_render_png_is_transparent_where_there_is_no_data(tmp_path):
     assert Image.open(io.BytesIO(render_png(p, "turbo", width=300))).size == (300, 150)   # any viewer ramp renders
 
 
+def test_render_png_crops_a_shared_grid_to_the_island(tmp_path):
+    # 2 Dec 2026: an SPI tile for Maui is cropped to Maui (the grid is statewide-only); a box with no data shows it all
+    p = _grid(tmp_path)   # 200 x 100 cells of 0.01°, west -160, north 22
+    assert Image.open(io.BytesIO(render_png(p, "viridis_r", width=400, crop_bounds=(-159.5, 21.4, -159.0, 21.7)))).size == (400, 240)
+    assert Image.open(io.BytesIO(render_png(p, "viridis_r", width=400, crop_bounds=(-159.98, 21.0, -159.9, 21.1)))).size == (400, 200)
+
+
 def test_render_og_card(tmp_path):
     p = _grid(tmp_path)
     png = render_og(p, "viridis_r", (0, 300), "Rainfall, September 2026, Kauaʻi", "Monthly Rainfall (mm)", ("0", "300+", "Rainfall (mm)"))

@@ -9,6 +9,7 @@ import SiteHeader from '../components/SiteHeader'
 import { ThemeProvider } from '../components/ThemeProvider'
 import { TooltipProvider } from '../components/ui/tooltip'
 import { PageShell } from '../pages/content/PageShell'
+import TileChoice from './TileChoice'
 
 // R5 C (13 Oct): did-you-mean tiles, only for a clarify answer that carries options.
 const OPTIONS = [
@@ -60,7 +61,7 @@ describe('did-you-mean tiles (R5 C)', () => {
     expect(list.className).toContain('grid-cols-2'); expect(list.className).toContain('sm:grid-cols-4')   // 2 across on phones, 4 on desktop
     const tiles = within(list).getAllByTestId('tool')
     expect(tiles).toHaveLength(4)
-    tiles.forEach((t) => { expect(t.tagName).toBe('BUTTON'); expect(t.className).toContain('aspect-[3/2]'); expect(t.className).toContain('rounded-[10px]') })
+    tiles.forEach((t) => { expect(t.tagName).toBe('BUTTON'); expect(t.querySelector('.aspect-\\[3\\/2\\]')).not.toBeNull(); expect(t.className).toContain('rounded-[10px]') })   // 3:2 at least (a spacer since 2 Dec 2026)
     expect(tiles.map((t) => within(t).getByRole('heading', { level: 3 }).textContent)).toEqual(OPTIONS.map((o) => o.title))
     expect(tiles[0]).toHaveTextContent("today's fire risk on a map")                                  // the why as the caption
     expect(tiles[0].querySelector('[aria-hidden="true"]').style.backgroundImage).toContain('rgba(10, 30, 80, 0.8)')   // the navy shade
@@ -139,5 +140,14 @@ describe('did-you-mean tiles (R5 C)', () => {
     card = screen.getByTestId('landing-answers')
     expect(within(card).queryByRole('list', { name: 'Did you mean' })).toBeNull()
     expect(within(card).getAllByRole('link', { name: /Access Data/ }).length).toBeGreaterThan(0)
+  })
+
+  it('a tile grows to fit its words instead of cutting them off on a narrow screen (2 Dec 2026)', () => {
+    render(<TileChoice options={OPTIONS} onChoose={() => {}} />)
+    const tiles = within(screen.getByTestId('tile-choice')).getAllByTestId('tool')
+    tiles.forEach((t) => { expect(t.className).toContain('grid'); expect(t.className).not.toContain('aspect-[3/2]'); expect(t.querySelector('.aspect-\\[3\\/2\\]')).not.toBeNull() })   // a 3:2 spacer sets the least height
+    const caption = within(tiles[2]).getByText('ranch drought conditions')
+    expect(caption.className).not.toMatch(/line-clamp/)
+    expect(caption.parentElement.className).not.toContain('absolute')   // the words are in the flow, so the tile can grow
   })
 })

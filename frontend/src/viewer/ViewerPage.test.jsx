@@ -1376,6 +1376,8 @@ describe('below 768 px', () => {
     expect(screen.queryByTestId('bottom-sheet')).toBeNull()            // the sheet waits for Controls
     expect(screen.getAllByTestId('reading-chip').map((c) => c.textContent)).toEqual(['Rainfall', 'Sep 7, 2026', 'Kauaʻi'])
     expect(screen.getAllByTestId('reading-chip').every((c) => c.className.includes('h-11'))).toBe(true)
+    expect(screen.getByTestId('reading-chips').className).toContain('flex-wrap')   // 2 Dec 2026: no chip runs off the screen
+    expect(screen.getByTestId('reading-chips').className).not.toContain('overflow-x-auto')
     const fab = screen.getByTestId('viewer-fab')
     expect(within(fab).getByTestId('fab-controls')).toHaveTextContent('Controls')
     expect(within(fab).getByRole('button', { name: 'Share this map' })).toBeInTheDocument()

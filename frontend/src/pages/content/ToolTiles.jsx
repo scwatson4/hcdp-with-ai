@@ -17,6 +17,9 @@ export const TILE_SCRIM = 'linear-gradient(to bottom, rgba(0, 0, 0, 0.5) 0%, rgb
 const TEXT_SHADOW = { textShadow: '0 1px 3px rgba(0, 0, 0, 0.6)' }
 
 const FRAME = 'relative block aspect-[3/2] overflow-hidden rounded-[10px] bg-inset'
+// a compact tile (the did-you-mean tiles) is 3:2 at least and grows taller when its words need it: a 3:2 spacer and the words
+// share one grid cell (2 Dec 2026: "Hawaiʻi Rangeland Information Portal" and its caption were cut off on a phone)
+const COMPACT_FRAME = 'relative grid h-full grid-cols-1 overflow-hidden rounded-[10px] bg-inset'
 const FOCUS = 'group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas'
 
 /**
@@ -48,12 +51,14 @@ export function ToolTile({ tool, headingLevel = 2, onSelect = null, compact = fa
       />
       <div aria-hidden="true" className="absolute inset-0" style={{ backgroundImage: TILE_SHADES[shade] || TILE_SHADES.navy }} />
       <div aria-hidden="true" className="absolute inset-0" style={{ backgroundImage: TILE_SCRIM }} data-testid="tile-scrim" />
-      <div className="absolute left-[10%] top-[10%] w-[80%] text-left text-white" style={TEXT_SHADOW}>
+      {/* 2 Dec 2026: a compact tile's words are in the flow, so on a narrow tile it grows taller instead of cutting them off */}
+      {compact && <span aria-hidden="true" className="col-start-1 row-start-1 block aspect-[3/2]" />}
+      <div className={cn('text-left text-white', compact ? 'relative col-start-1 row-start-1 px-[10%] pb-3 pt-[10%]' : 'absolute left-[10%] top-[10%] w-[80%]')} style={TEXT_SHADOW}>
         <Heading id={`${id}name`} className={cn('ml-[5px] font-bold text-white', compact ? 'text-[15px] leading-[1.2] sm:text-[16px]' : 'text-[1.4rem] leading-[1.2]', live && 'underline-offset-4 group-hover:underline')}>
           {name}
           {soon && ' (Coming soon)'}
         </Heading>
-        {caption && <p id={`${id}caption`} className={cn('text-white', compact ? 'mt-0.5 line-clamp-2 text-[12px] leading-[1.35]' : 'text-[1rem] leading-[1.7]')}>{caption}</p>}
+        {caption && <p id={`${id}caption`} className={cn('text-white', compact ? 'mt-0.5 text-[12px] leading-[1.35]' : 'text-[1rem] leading-[1.7]')}>{caption}</p>}
       </div>
       {/* In the corner, clear of the text box, so titles wrap as on the portal. */}
       {live && opensTab && <ExternalIcon className="absolute right-3 top-3 h-4 w-4 text-white drop-shadow" strokeWidth={2.25} aria-hidden="true" />}
@@ -69,7 +74,7 @@ export function ToolTile({ tool, headingLevel = 2, onSelect = null, compact = fa
         onClick={onSelect}
         aria-labelledby={opensTab ? `${id}name ${id}tab` : `${id}name`}
         aria-describedby={caption ? `${id}caption` : undefined}
-        className={cn(FRAME, FOCUS, 'w-full text-left', ai && 'hcdp-rainbow-border')}
+        className={cn(compact ? COMPACT_FRAME : FRAME, FOCUS, 'w-full text-left', ai && 'hcdp-rainbow-border')}
         data-testid="tool"
         data-ai={ai ? 'true' : undefined}
       >

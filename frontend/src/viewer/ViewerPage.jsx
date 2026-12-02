@@ -492,7 +492,9 @@ function Viewer({ v }) {
     <TooltipProvider delayDuration={300}>
     <div className="mx-auto w-full max-w-[1440px] px-4 pb-8 pt-4" data-testid="viewer" data-layout="rail">
       <div className={cn('flex flex-col gap-4 lg:grid lg:items-start lg:gap-5', selection ? 'lg:grid-cols-[18rem_minmax(0,1fr)_20rem]' : 'lg:grid-cols-[18rem_minmax(0,1fr)]')}>
-        <aside className="min-w-0 space-y-4" aria-label="Map settings">
+        {/* 2 Dec 2026: on desktop the rail is sticky beside the map and scrolls inside itself, ending 3rem above the window's
+            bottom, so the "Give feedback" pill in the corner never sits on a control (it covered BASE MAP) */}
+        <aside className="min-w-0 space-y-4 lg:sticky lg:top-[calc(var(--hcdp-sticky-h,10.5rem)+1rem)] lg:max-h-[calc(100dvh-var(--hcdp-sticky-h,10.5rem)-4rem)] lg:overflow-y-auto lg:pr-1" aria-label="Map settings">
           {/* 18 Oct (the user): no AI overview on the page — an answer's overview is in the Ask AI popup (the docked bar's
               dropdown, the full-screen map's mini box), with the conversation. */}
           <header>
@@ -640,7 +642,8 @@ function ReadingChips({ v, onOpen, top = null }) {
     { key: 'place', label: EXTENTS[v.extent]?.label || v.extent, tab: 'dataset', what: 'place' },
   ]
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-[1001] flex gap-2 overflow-x-auto px-3 pb-1 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={top ? { top } : undefined} data-testid="reading-chips">
+    // 2 Dec 2026: the chips wrap onto a second line instead of running off the screen (the place chip was out of sight)
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-[1001] flex flex-wrap gap-2 px-3 pb-1 pt-3" style={top ? { top } : undefined} data-testid="reading-chips">
       {chips.map((c) => (
         <button key={c.key} type="button" onClick={() => onOpen(c.tab)} data-testid="reading-chip" data-chip={c.key} aria-label={`${c.label} — change the ${c.what}`}
           className="pointer-events-auto inline-flex h-11 shrink-0 items-center gap-1 rounded-full border border-black/10 bg-white/95 pl-4 pr-3 text-[14px] font-medium text-[#111] shadow-md backdrop-blur hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

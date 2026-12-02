@@ -41,6 +41,14 @@ from summary import clean_text
 
 HST = ZoneInfo("Pacific/Honolulu")
 GROUPS = ("grid", "station", "report")
+def dates_overlap(a, b) -> bool:
+    """Whether two catalog date spans ({start, end}, ISO; an end of None is open) share a day; False when either is missing."""
+    if not isinstance(a, dict) or not isinstance(b, dict) or not a.get("start") or not b.get("start"):
+        return False
+    a_end, b_end = a.get("end") or "9999-12-31", b.get("end") or "9999-12-31"
+    return str(a["start"]) <= str(b_end) and str(b["start"]) <= str(a_end)
+
+
 GROUP_LABELS = {"grid": "Gridded maps", "station": "Station data", "report": "From the storm report"}
 MAX_ITEMS = 8
 MAX_REPORT_LINKS = 3
@@ -563,7 +571,7 @@ class DownloadPlanner:
 
     def report_items(self, event: dict | None) -> list[dict]:
         """The storm report's pages as context items (no files; their links go into the README): the report itself ticked,
-        up to two related catalog pages unticked. Only real catalog URLs."""
+        up to two related catalog pages whose dates overlap the storm's unticked. Only real catalog URLs."""
         if not event or not self.nav:
             return []
         out = []
@@ -579,6 +587,9 @@ class DownloadPlanner:
 
         add(event, True, "the storm's story, key figures and HCDP's official downloads, linked in the README")
         for e in self.nav.related_entries(event, seen):
+            # 2 Dec 2026: only pages about this storm's own dates (another storm's report or an undated page is not offered)
+            if not dates_overlap(event.get("dates"), e.get("dates")):
+                continue
             first = re.split(r"(?<=[.!?])\s+", clean_text(e.get("summary") or e.get("when_to_use") or ""), maxsplit=1)[0]
             add(e, False, shorten(first, 120))
         return out

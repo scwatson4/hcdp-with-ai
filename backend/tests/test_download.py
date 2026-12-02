@@ -685,3 +685,19 @@ def test_a_planner_call_that_stalls_before_writing_anything_is_tried_once_more()
     calls["n"] = 0
     llm._client = NS(chat=NS(completions=Completions(5)))
     assert llm.complete("system", "user", on_first_token=lambda: None) is None and calls["n"] == 2 and llm.stats["errors"] == 1
+
+
+def test_the_storm_report_group_lists_only_pages_about_the_storm_asked_for():
+    # 2 Dec 2026 review: the Lala checklist also offered the Hurricane Lowell report (6–8 Sep), another storm
+    planner, _ = make_planner({})
+    nav = planner.nav
+    labels = [r["label"] for r in planner.report_items(nav.entry("lala"))]
+    assert labels[0] == "Hurricane Lala report" and "UH News: Hurricane Lala, 1.3 trillion gallons" in labels
+    assert not any("Lowell" in x or "Nolo" in x or "Kona" in x for x in labels)
+    nolo = [r["label"] for r in planner.report_items(nav.entry("nolo"))]
+    assert all("Nolo" in x for x in nolo) and len(nolo) == 3            # an open-ended tracker of the storm counts; Lowell does not
+    kona1 = [r["label"] for r in planner.report_items(nav.entry("kona-low-1"))]
+    assert not any("#2" in x for x in kona1)                             # the second Kona low (17–23 March) is another storm
+    assert dl.dates_overlap({"start": "2026-08-14", "end": "2026-08-16"}, {"start": "2026-08-16", "end": None})
+    assert not dl.dates_overlap({"start": "2026-08-14", "end": "2026-08-16"}, {"start": "2026-09-06", "end": "2026-09-08"})
+    assert not dl.dates_overlap({"start": "2026-08-14", "end": "2026-08-16"}, None)

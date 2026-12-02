@@ -154,9 +154,11 @@ describe('the checklist (D2 A + D4 A)', () => {
     expect(screen.getByTestId('download-dropped-item')).toHaveTextContent('Not offered: Daily rainfall, 9 Sep 2026 — no daily rainfall for 9 Sep 2026 yet — the last day published is 8 Sep 2026')
     fireEvent.click(screen.getByTestId(`download-tick-${SE.id}`))
     expect(toggles).toEqual([SE.id])
-    // reduced motion: every row confirmed at once
-    expect(rows.every((r) => r.dataset.verify === 'ok')).toBe(true)
+    // reduced motion: every row confirmed at once; the storm report is a link to read, never "confirmed in HCDP's files" (2 Dec 2026)
+    expect(rows.map((r) => r.dataset.verify)).toEqual(['ok', 'ok', 'ok', 'link'])
     expect(document.querySelectorAll('.hcdp-verify-ok')).toHaveLength(4)
+    expect(rows[3]).toHaveTextContent('a link to read, not a data file')
+    expect(rows[3]).not.toHaveTextContent("confirmed in HCDP's files")
   })
 
   it('reveals the verify marks one row at a time, 120 ms apart, from a ring to a check', () => {
@@ -175,7 +177,7 @@ describe('the checklist (D2 A + D4 A)', () => {
     act(() => { vi.advanceTimersByTime(VERIFY_STAGGER_MS) })
     expect(rows.map((r) => r.dataset.verify)).toEqual(['ok', 'ok', 'pending', 'pending'])
     act(() => { vi.advanceTimersByTime(VERIFY_STAGGER_MS * 2) })
-    expect(rows.map((r) => r.dataset.verify)).toEqual(['ok', 'ok', 'ok', 'ok'])
+    expect(rows.map((r) => r.dataset.verify)).toEqual(['ok', 'ok', 'ok', 'link'])
     expect(VERIFY_STAGGER_MS).toBe(120)
   })
 

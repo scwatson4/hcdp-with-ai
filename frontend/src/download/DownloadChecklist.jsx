@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, CircleDashed, ExternalLink as ExternalIcon, Plus, TriangleAlert } from 'lucide-react'
+import { Check, CircleDashed, ExternalLink as ExternalIcon, Link2, Plus, TriangleAlert } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { prefersReducedMotion } from '../assistant/AssistantProvider'
@@ -39,6 +39,10 @@ function VerifyMark({ state }) {
   if (state === 'pending') {
     return <span className="hcdp-verify" data-verify="pending"><span className="hcdp-comet-ring hcdp-comet-ring-sm" aria-hidden="true" /><span className="sr-only">checking that HCDP has it</span></span>
   }
+  // 2 Dec 2026: a storm-report row is a page to read (HCDP's report, a news story), not a file HCDP's listing confirmed
+  if (state === 'link') {
+    return <span className="hcdp-verify hcdp-verify-ok text-subtle" data-verify="link"><Link2 className="h-4 w-4" aria-hidden="true" /><span className="sr-only">a link to read, not a data file</span></span>
+  }
   if (state === 'ok') {
     return <span className="hcdp-verify hcdp-verify-ok text-success" data-verify="ok"><Check className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" /><span className="sr-only">confirmed in HCDP's files</span></span>
   }
@@ -49,7 +53,7 @@ function VerifyMark({ state }) {
 }
 
 function Row({ item, picked, onToggle, revealed }) {
-  const state = revealed ? (item.status || 'ok') : 'pending'
+  const state = revealed ? (item.group === 'report' ? 'link' : (item.status || 'ok')) : 'pending'
   const count = Number(item.count) || 0
   return (
     <li data-testid="download-item" data-item-id={item.id} data-group={item.group} data-verify={state} className="hcdp-dl-row">

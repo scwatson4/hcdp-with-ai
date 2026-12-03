@@ -84,10 +84,10 @@ def test_label(monkeypatch):
 
 def test_scrub_removes_secrets_addresses_and_cuts(monkeypatch):
     monkeypatch.setenv("SOME_API_KEY", "verysecretvalue123")
-    s = scrub("key verysecretvalue123 from 10.1.2.3:8010 and fe80::1:2:3:4 mail ikaika@example.com "
-              "see http://10.0.0.5/admin and http://hcdp-ai-api.internal:8000/x and https://www.hawaii.edu/climate-data-portal/ "
+    s = scrub("key verysecretvalue123 from 10.0.0.5:8010 and fe80::1:2:3:4 mail ikaika@example.com "
+              "see http://10.9.8.7/admin and http://app-api.internal:8000/x and https://www.hawaii.edu/climate-data-portal/ "
               "token sk-abcdefghijklmnopqrstuv and Bearer eyJhbGciOiJIUzI1NiJ9.abcdefghijkl and <!channel>")
-    assert "verysecretvalue123" not in s and "10.1.2.3" not in s and "10.0.0.5" not in s and "fe80" not in s
+    assert "verysecretvalue123" not in s and "10.0.0.5" not in s and "10.9.8.7" not in s and "fe80" not in s
     assert "ikaika@example.com" not in s and "internal" not in s and "sk-abc" not in s and "eyJhbGci" not in s
     assert "https://www.hawaii.edu/climate-data-portal/" in s
     assert "<!channel>" not in s and "&lt;!channel&gt;" in s

@@ -13,7 +13,9 @@ import time
 
 from openai import OpenAI
 
-DEFAULT_BASE = "https://sam-watson-codex-key-resource.services.ai.azure.com/openai/v1"
+# No built-in address (3 Dec 2026): the model route comes from NAVIGATOR_API_BASE only. Without it the clients are not
+# configured and every caller falls back as it does when the route fails (the navigator's keyword answers, an empty overview).
+DEFAULT_BASE = ""
 DEFAULT_MODEL = "gpt-5.6-sol"
 
 
@@ -50,7 +52,7 @@ class NavigatorLLM:
         # (LiteLLM) forwards it only when whitelisted, which NAVIGATOR_ALLOW_PARAMS=1 turns on.
         self.service_tier = (os.environ.get("NAVIGATOR_SERVICE_TIER") or "").strip() or None
         self.allow_params = os.environ.get("NAVIGATOR_ALLOW_PARAMS", "0") == "1"
-        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=timeout, max_retries=1) if self.api_key else None
+        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=timeout, max_retries=1) if self.api_key and self.base_url else None
         self.stats = {"calls": 0, "errors": 0, "last_ms": None, "last_error": None}
 
     @property
@@ -118,7 +120,7 @@ class NarrationLLM:
         self.base_url = base_url or os.environ.get("NAVIGATOR_API_BASE") or DEFAULT_BASE
         self.api_key = api_key if api_key is not None else (os.environ.get("NAVIGATOR_API_KEY") or os.environ.get("AZURE_OPENAI_API_KEY", ""))
         self.model = model or os.environ.get("NARRATION_MODEL") or "gpt-6-luna"
-        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=timeout, max_retries=0) if self.api_key else None
+        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=timeout, max_retries=0) if self.api_key and self.base_url else None
         self.stats = {"calls": 0, "errors": 0, "last_ms": None}
 
     @property
@@ -275,7 +277,7 @@ class SummaryLLM:
         # Measured on the live route (13 Oct): the answer runs 290–450 completion tokens, 110–270 of them reasoning, so a 480
         # cap truncated the JSON now and then (a ValueError, an empty overview). 800 leaves room for a long think.
         self.max_completion_tokens = int(max_completion_tokens or os.environ.get("SUMMARY_MAX_TOKENS", "800"))
-        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=self.timeout, max_retries=0) if self.api_key else None
+        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=self.timeout, max_retries=0) if self.api_key and self.base_url else None
         self.stats = {"calls": 0, "errors": 0, "last_ms": None, "last_error": None}
 
     @property
@@ -378,7 +380,7 @@ class PlannerLLM:
         self.timeout = float(timeout if timeout is not None else os.environ.get("DOWNLOAD_TIMEOUT", "20"))
         self.max_completion_tokens = int(max_completion_tokens or os.environ.get("DOWNLOAD_MAX_TOKENS", "3000"))
         self.reasoning_effort = reasoning_effort or os.environ.get("DOWNLOAD_REASONING") or "low"
-        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=self.timeout, max_retries=0) if self.api_key else None
+        self._client = OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=self.timeout, max_retries=0) if self.api_key and self.base_url else None
         self.stats = {"calls": 0, "errors": 0, "last_ms": None, "last_error": None, "last_usage": None, "last_model": None}
 
     @property

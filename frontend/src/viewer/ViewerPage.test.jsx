@@ -1381,7 +1381,7 @@ describe('below 768 px', () => {
     const fab = screen.getByTestId('viewer-fab')
     expect(within(fab).getByTestId('fab-controls')).toHaveTextContent('Controls')
     expect(within(fab).getByRole('button', { name: 'Share this map' })).toBeInTheDocument()
-    expect(within(fab).queryByTestId('fab-ask')).toBeNull()              // FB4: no Ask AI on the viewer
+    expect(within(fab).getByTestId('fab-ask')).toHaveTextContent('Ask AI')   // 3 Dec 2026: the Ask AI pill is back (FB4 had removed it)
     const strip = screen.getByTestId('viewer-ai-strip')                 // FB4: the AI row is a strip above the map
     expect(within(strip).getByTestId('ai-overview-toggle')).toHaveAttribute('aria-expanded', 'false')
     expect(within(strip).getByTestId('open-in-tool')).toHaveTextContent('Open in AI Data Analysis Tool')
@@ -1622,7 +1622,7 @@ describe('the full-screen map on wide screens', () => {
     })
   })
 
-  it('⛶ enters it with its own history entry: the map column covers the viewport, the AI row stays above the map and there is no Ask AI box (FB4); Esc exits', async () => {
+  it('⛶ enters it with its own history entry: the map column covers the viewport, the AI row stays above the map and the mini Ask AI box is back (3 Dec 2026); Esc exits', async () => {
     renderWithAssistant('/viewer/rainfall/month/2026-09/statewide')
     const btn = screen.getByTestId('map-fullscreen')
     expect(btn).toHaveAccessibleName('Full-screen map')
@@ -1634,7 +1634,7 @@ describe('the full-screen map on wide screens', () => {
     expect(col).toHaveAttribute('data-full', 'true')
     expect(col.className).toContain('fixed inset-0')
     expect(screen.getByTestId('map-fullscreen')).toHaveAccessibleName('Exit full screen')   // ✕ in the same place
-    expect(screen.queryByTestId('mini-ask')).toBeNull()
+    expect(screen.getByTestId('mini-ask')).toBeInTheDocument()
     const row = within(col).getByTestId('viewer-ai-row')
     expect(within(row).getByTestId('open-in-tool')).toBeInTheDocument()
     expect(row.compareDocumentPosition(within(col).getByTestId('map-area')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()   // above the map
@@ -1710,9 +1710,9 @@ describe('the viewer’s AI row (FB4)', () => {
 
   const summaryCalls = () => global.fetch.mock.calls.filter(([u]) => String(u) === '/api/summary')
 
-  it('a map viewer page has no Ask AI box at the top; the launcher keeps it', async () => {
+  it('a map viewer page keeps the Ask AI bar at the top (3 Dec 2026, the owner; FB4 had removed it), and so does the launcher', async () => {
     mountApp('/viewer/rainfall/day/2026-09-01/kauai')
-    expect(screen.queryByTestId('assistant-bar')).toBeNull()
+    expect(screen.getByTestId('assistant-bar')).toBeInTheDocument()
     expect(screen.getByTestId('viewer-ai-row')).toBeInTheDocument()
     await settle()
     cleanupAll()

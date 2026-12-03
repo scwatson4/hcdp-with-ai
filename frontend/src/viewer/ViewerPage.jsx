@@ -38,6 +38,11 @@ import { useClaimShell } from '../components/shellMode'
 import { OriginalVersionLink } from '../components/OriginalLink'
 import Toast, { useToast } from '../components/Toast'
 import { ViewerAIRow } from './ViewerAI'
+// 3 Dec 2026 (the owner): the Ask AI bar is back on map pages (FB4 had removed it with the phone pill and the mini box)
+import { useViewFollowups } from '../assistant/useViewFollowups'
+import { useAssistantOptional } from '../assistant/AssistantProvider'
+import { ASK_SHEET, openAskSheetFromTap } from '../assistant/askSheetState'
+import MiniAsk from '../assistant/MiniAsk'
 import { VISUALIZE_LABEL } from '../site/visualize'
 
 const ClimateMap = lazy(() => import('./map/ClimateMap'))
@@ -123,7 +128,9 @@ function Viewer({ v }) {
   const routeState = useRef(null)
   routeState.current = useLocation().state
   const seq = useRef(0)
-  // FB4 (12 Nov 2026): the viewer has no Ask AI box, so the rail no longer asks for follow-ups (N4 A) on each change.
+  // N4 A (13 Oct): a rail change (dataset, period, date, extent) refreshes the docked bar's follow-up asks for the new view
+  // (removed with the bar by FB4 on 12 Nov, back with it on 3 Dec 2026).
+  useViewFollowups(v)
 
   // The view the last write in this task produced, before React has rendered
   // it: a second write in the same task (two limiter flushes, two toggles)
@@ -253,13 +260,18 @@ function Viewer({ v }) {
   // M1 C (14 Oct): the phone viewer holds the shell in 'phone-map' (no docked bar, no footer, the page never scrolls).
   useClaimShell('phone-map', narrow)
   const controlsSheet = useOverlayHistory(CONTROLS_SHEET)
+  const askSheet = useOverlayHistory(ASK_SHEET)
   const { toast, show: showToast } = useToast()
+  const assistant = useAssistantOptional()
   // QB-T3 B (14 Oct): on wide screens a ⛶ on the map enters a full-screen map (the shell's header and docked bar give
   // way, the map fills the viewport) with its own history entry; Esc, the ✕ in the same place, or Back exits. The
-  // FB4 (12 Nov 2026): no Ask AI box there any more (the mini box is gone); the row above the map stays.
+  // assistant is the mini Ask AI box at the bottom-left, folding into an Ask AI pill (back on 3 Dec 2026).
   const fullMap = useOverlayHistory(FULL_MAP, { sameAddress: sameMapIgnoringCamera })
   const fullOn = fullMap.isOpen && !narrow
   useClaimShell('map-full', fullOn)
+  const [miniFolded, setMiniFolded] = useState(false)
+  const [miniHeight, setMiniHeight] = useState(0)   // the mini box grows with the conversation it shows (18 Oct)
+  useEffect(() => { if (!fullOn) setMiniFolded(false) }, [fullOn])
   useEffect(() => {
     if (!fullOn) return undefined
     const onKey = (e) => { if (e.key === 'Escape' && !e.defaultPrevented) fullMap.close() }
@@ -456,6 +468,10 @@ function Viewer({ v }) {
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') { try { await navigator.share({ title, url }) } catch { /* dismissed */ } return }
       try { await navigator.clipboard.writeText(url); showToast('Link copied') } catch { openControls('dataset') }   // refused: the sheet's Copy link has the manual field
     }
+    const askFrom = (e) => {
+      const r = e?.currentTarget?.getBoundingClientRect?.()
+      openAskSheetFromTap(askSheet.open, { focus: false, from: r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null })
+    }
     return (
       <TooltipProvider delayDuration={300}>
         {/* M1 C (14 Oct): a full-screen map like a maps app — the map fills the screen under the header and the page never
@@ -479,6 +495,11 @@ function Viewer({ v }) {
             <button type="button" onClick={share} aria-label="Share this map" data-testid="fab-share"
               className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-border bg-card text-foreground shadow-lg hover:border-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Share2 className="h-5 w-5" aria-hidden="true" />
+            </button>
+            {/* pill-in-the-bar: the "Ask AI" pill opens the Ask AI sheet (back on 3 Dec 2026, as on the live site) */}
+            <button type="button" onClick={askFrom} data-testid="fab-ask"
+              className="hcdp-rainbow-border h-12 shrink-0 rounded-full px-5 text-[15px] font-semibold text-foreground shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              Ask AI
             </button>
           </div>
           <BottomSheet title={title} tabs={tabs} tab={tab} onTabChange={setTab} snap={snap} onSnapChange={setSnap} open={controlsSheet.isOpen} onClose={controlsSheet.close} ariaLabel="Map controls" />
@@ -542,9 +563,10 @@ function Viewer({ v }) {
         {/* FB4 (12 Nov 2026): above the map, the AI Overview toggle and "Open in AI Data Analysis Tool" at the top right;
             the column is the viewport's height on desktop, so an open overview shortens the map instead of covering it. */}
         <section className={cn('flex min-w-0 flex-col gap-2', fullOn ? 'fixed inset-0 z-[60] bg-inset p-2' : 'lg:sticky lg:top-[calc(var(--hcdp-sticky-h,10.5rem)+1rem)] lg:h-[calc(100dvh-var(--hcdp-sticky-h,10.5rem)-2rem)] lg:min-h-[530px]')} aria-label="Map" data-testid="map-column"
-          data-full={fullOn ? 'true' : undefined}>
+          data-full={fullOn ? 'true' : undefined} style={fullOn ? { '--hcdp-mini-clear': miniFolded ? '68px' : `${Math.max(150, Math.round(miniHeight) + 24)}px` } : undefined}>
           <ViewerAIRow path={sharePath} className={fullOn ? 'rounded-lg bg-card px-2' : undefined} />
           <div className={cn('min-h-0 min-w-0', fullOn ? 'flex-1' : 'lg:flex-1')} data-testid="map-area">{maps}</div>
+          {fullOn && assistant && <MiniAsk folded={miniFolded} onFold={() => setMiniFolded(true)} onUnfold={() => setMiniFolded(false)} onHeight={setMiniHeight} />}
         </section>
         {/* The time series: a 20 rem column beside the map on wide screens, below it otherwise. */}
         {selection && <div className="min-w-0" data-testid="timeseries-dock">{panel('lg:max-h-[calc(100dvh-var(--hcdp-sticky-h,10.5rem)-2rem)] lg:overflow-y-auto')}</div>}

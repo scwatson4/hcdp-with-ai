@@ -1,4 +1,4 @@
-// FB4 (the owner, 12 Nov 2026): the map viewer has no Ask AI box any more. Above the map sit two small things:
+// FB4 (the owner, 12 Nov 2026), and 3 Dec 2026: the Ask AI bar is back on map pages (docked under the header; the phone's Ask AI pill). Above the map sit two small things:
 //   - "AI Overview", the page's AI summary as on any other page, opened only by a click. A viewer map has no overview
 //     written in advance (there is one map for every dataset, date and place), so the first click asks the server for
 //     one about the map on screen (/api/summary, intent "viewer"); a map the visitor reached through an Ask AI answer

@@ -36,9 +36,6 @@ function Shell() {
   const mode = useShellMode()
   const full = mode === 'map-full'
   const page = mode === 'page'
-  // FB4 (the owner, 12 Nov 2026): map viewer pages have no Ask AI box at the top; the map's own row carries the AI Overview
-  // and "Open in AI Data Analysis Tool" (viewer/ViewerAI.jsx). The launcher (/viewer) keeps the bar.
-  const viewerMap = pathname.startsWith('/viewer/')
   // 12 Nov 2026 (the owner): the Export Data page has one ask box only, its own Prepare box ("Describe the data you are
   // looking for"); the docked Ask AI bar is not shown there.
   const exportPage = pathname.replace(/\/+$/, '') === '/data/export'
@@ -69,7 +66,8 @@ function Shell() {
       <div ref={stickyRef} className={cn('sticky top-0 z-40', full && 'hidden')} data-testid="sticky-header">
         <MaintenanceStrip />
         <SiteHeader />
-        {page && !viewerMap && !exportPage && <AssistantBar />}
+        {/* 3 Dec 2026 (the owner): the Ask AI bar stays on map pages again, docked under the header as on the live site */}
+        {page && !exportPage && <AssistantBar />}
       </div>
       {!full && <ReturnStrip />}
       <main id="main" className="flex-1">

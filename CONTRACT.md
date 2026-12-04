@@ -31,6 +31,13 @@ ${AI_INTERFACE}/?ask=<question>&ctx=viewer:<canonical website viewer path>&view=
 `AI_INTERFACE` is one setting (FB4): `AI_INTERFACE_URL` on the server, which the backend's hand-off links use and which
 every page carries as `<meta name="hcdp-ai-interface">` (`app.ai_interface_meta`); the frontend reads that tag first,
 then the build's `VITE_AI_INTERFACE_URL`, then the live tool's address. Keep the two builders in step.
+Since 4 Dec 2026 the setting is read in one place (`navigator.ai_interface_url_setting`: absent or empty → the live tool,
+`navigator.LIVE_AI_INTERFACE_URL`; not an http(s) address → the server refuses to start) and reaches everything that names
+the tool: the navigator's copy of the catalogue (the `hcdp-ai-interface` entry, so the model's prompt, `/api/catalog`,
+sources and options) and any link to the live tool the model writes (`Navigator.retarget`), the typeahead's row for the
+tool (`toToolAddress` in `site/handoff.js`), and `/index.html` asked for by name. `catalog.json` and the committed
+typeahead index keep naming the live tool; that address is the key that is replaced. With the setting absent every output is
+byte for byte what it was (`backend/tests/test_tool_address_setting.py`, `frontend/src/site/toolAddress.test.jsx`).
 
 ## The doors to the AI data analysis tool (T1 picks A + D, 2026-10-08)
 Three, all labelled exactly "AI Data Analysis Tool", all external (new tab, and they say so), all outlined in

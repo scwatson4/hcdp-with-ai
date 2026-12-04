@@ -73,7 +73,7 @@ import journeys as jr  # noqa: E402
 from feedback import ID_RE as FEEDBACK_ID_RE, FeedbackStore  # noqa: E402
 from llm import NavigatorLLM  # noqa: E402
 from navigator import (DATASETS, EXTENTS, HAWAII_BOX, STATEWIDE_ONLY, STATION_DATASETS, Navigator, canonical_viewer_path,  # noqa: E402
-                       describe_view, load_catalog, parse_viewer_path)
+                       ai_interface_url_setting, describe_view, load_catalog, parse_viewer_path)
 from rasters import reencode_geotiff  # noqa: E402
 from ratelimit import RateLimiter  # noqa: E402
 import slack_notify  # noqa: E402
@@ -86,10 +86,11 @@ HCDP_API_BASE = os.environ.get("HCDP_API_BASE", "https://api.hcdp.ikewai.org").r
 HCDP_TOKEN = os.environ.get("HCDP_API_TOKEN", "")
 CACHE_DIR = Path(os.environ.get("RASTER_CACHE_DIR", ROOT / "cache"))
 DIST = Path(os.environ.get("FRONTEND_DIST", ROOT.parent / "frontend" / "dist"))
-AI_INTERFACE_URL = (os.environ.get("AI_INTERFACE_URL") or "https://hcdp-ai-interface.cis251375.projects.jetstream-cloud.org").rstrip("/")
+AI_INTERFACE_URL = ai_interface_url_setting()   # the one setting (navigator.py); absent → the live tool
 # FB4 (12 Nov 2026): the AI data analysis tool's address is one setting. The server's hand-off links use it, and every
 # index.html carries it as <meta name="hcdp-ai-interface">, which the frontend reads (site/handoff.js), so a preview
-# can point at another copy of the tool without a new build.
+# can point at another copy of the tool without a new build. The catalogue's entry for the tool and the navigator's
+# prompt carry it too (Navigator.retarget, 4 Dec 2026); index.html asked for by name is served with the tag as well.
 # The public host (Caddy's site address, e.g. hcdp-with-ai.cis251375.projects.jetstream-cloud.org) for absolute links in
 # og/canonical tags and short links; when unset the request's Host header is used.
 SITE_ADDRESS = os.environ.get("SITE_ADDRESS", "")
@@ -1688,6 +1689,9 @@ async def spa(full_path: str, request: Request):
         return JSONResponse({"error": "frontend not built"}, status_code=503)
     candidate = (DIST / full_path).resolve()
     if full_path and candidate.is_file() and str(candidate).startswith(str(DIST.resolve())):
+        if candidate == (DIST / "index.html").resolve():
+            # 4 Dec 2026: the page by name gets the tool's address too, or the frontend would fall back to the live tool.
+            return HTMLResponse(ai_interface_meta(candidate.read_text(encoding="utf-8")))
         headers = {"Cache-Control": "public, max-age=31536000, immutable"} if full_path.startswith("assets/") else {}
         return FileResponse(candidate, headers=headers)
     query = request.url.query

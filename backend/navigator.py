@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
 import re
 from collections import Counter
 from zoneinfo import ZoneInfo
@@ -24,6 +25,24 @@ from ramps_data import NAMED_RAMPS  # the viewer's colour ramps (generated from 
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 CATALOG_PATH = DATA_DIR / "catalog.json"
+
+# The AI data analysis tool's address (4 Dec 2026): ONE setting, AI_INTERFACE_URL, read once by app.py and handed to the
+# Navigator. It is used for every hand-off link, the catalogue entry that names the tool (and so the model's prompt), and
+# every page's <meta name="hcdp-ai-interface">, which the frontend reads. Absent (or empty), it is the live tool's
+# address, so the live site needs no new setting. The catalogue file keeps naming the live tool; LIVE_AI_INTERFACE_URL is
+# the key the Navigator replaces in it (retarget) when the setting points elsewhere, e.g. at a test copy of the tool.
+LIVE_AI_INTERFACE_URL = "https://hcdp-ai-interface.cis251375.projects.jetstream-cloud.org"
+
+
+def ai_interface_url_setting(env=None) -> str:
+    """AI_INTERFACE_URL without a trailing slash; the live tool when absent or empty. Anything but an http(s) address with
+    a host is refused (ValueError) at start, so a mistyped setting never sends visitors to the wrong place."""
+    raw = ((os.environ if env is None else env).get("AI_INTERFACE_URL") or "").strip()
+    url = (raw or LIVE_AI_INTERFACE_URL).rstrip("/")
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.netloc:
+        raise ValueError("AI_INTERFACE_URL must be an http(s) address with a host")
+    return url
 
 # Mirrors frontend/src/viewer/urlGrammar.js (keep the two in step).
 DATASETS = {
@@ -581,7 +600,10 @@ class Navigator:
         self.catalog = catalog or load_catalog()
         self.stations = stations if stations is not None else load_stations()
         self.places_nearest = load_places_nearest()
-        self.ai_interface_url = (ai_interface_url or "").rstrip("/")
+        self.ai_interface_url = (ai_interface_url or "").rstrip("/") or LIVE_AI_INTERFACE_URL
+        if self.ai_interface_url != LIVE_AI_INTERFACE_URL:
+            # A copy of the catalogue whose links to the tool carry the setting (the file's catalogue is not touched).
+            self.catalog = [self._retarget_entry(e) for e in self.catalog]
         self._today = today
         self.hosts = set(STATIC_HOSTS)
         for e in self.catalog:
@@ -592,6 +614,26 @@ class Navigator:
         # How many entries carry each tag: the widely shared ones (place names, "rainfall") carry no relatedness.
         self._tag_df = Counter(t for e in self.catalog for t in set(e.get("tags") or []))
         self._generic_tags = {t for t, n in self._tag_df.items() if n >= GENERIC_TAG_MIN_ENTRIES}
+
+    def retarget(self, url):
+        """A link to the live tool, moved to the tool this site is set to (same path and query); any other value as is."""
+        live, here = LIVE_AI_INTERFACE_URL, self.ai_interface_url
+        if not isinstance(url, str) or here == live:
+            return url
+        if url == live:
+            return here
+        for sep in ("/", "?", "#"):
+            if url.startswith(live + sep):
+                return here + url[len(live):]
+        return url
+
+    def _retarget_entry(self, e):
+        if not isinstance(e, dict) or not any(self.retarget(u) != u for u in (e.get("url"), *(e.get("links") or []))):
+            return e
+        e = dict(e, url=self.retarget(e.get("url")))
+        if isinstance(e.get("links"), list):
+            e["links"] = [self.retarget(u) for u in e["links"]]
+        return e
 
     # ----- prompt -----------------------------------------------------------
     def today(self) -> dt.date:
@@ -720,7 +762,7 @@ Respond with ONLY a JSON object:
         """The link into the AI interface, in the shape frontend/src/site/handoff.js builds (keep the two in step):
         `?ask=<the question as typed, at most 500 chars>&ctx=viewer:<canonical viewer path, no query>&from=website`.
         `ctx` is present only when the visitor was on a viewer page; the question itself is never reworded."""
-        base = self.ai_interface_url or "https://hcdp-ai-interface.cis251375.projects.jetstream-cloud.org"
+        base = self.ai_interface_url
         parts = []
         ask = (message or "").strip()[:500]
         if ask:
@@ -732,9 +774,11 @@ Respond with ONLY a JSON object:
         return f"{base}/?{'&'.join(parts)}"
 
     def allowed_url(self, url) -> bool:
+        """An http(s) link to a trusted host. A link to the live tool counts as a link to the tool this site is set to:
+        every caller that passes a model's link on sends it through retarget() first."""
         if not isinstance(url, str):
             return False
-        u = urlparse(url)
+        u = urlparse(self.retarget(url))
         return u.scheme in ("http", "https") and (u.hostname or "") in self.hosts
 
     def normalize(self, raw: dict, message: str, context: dict | None = None) -> dict:
@@ -763,7 +807,7 @@ Respond with ONLY a JSON object:
                 actions.append({"type": "navigate", "path": a["path"]})
                 navigated = True
             elif t == "open" and self.allowed_url(a.get("url")):
-                actions.append({"type": "open", "url": a["url"]})
+                actions.append({"type": "open", "url": self.retarget(a["url"])})
             elif t == "handoff":
                 actions.append({"type": "handoff", "url": self.handoff_url(message, context)})
         if intent == "analysis" and not any(a["type"] == "handoff" for a in actions):
@@ -775,7 +819,7 @@ Respond with ONLY a JSON object:
             if not isinstance(alt, dict):
                 continue
             url = alt.get("url") or alt.get("path")
-            url = direct_app_url(url) or url
+            url = self.retarget(direct_app_url(url) or url)
             if not re.search(r"statewide|all islands", str(alt.get("title") or "") + " " + str(alt.get("why") or ""), re.I):
                 url = with_island(url, island_in(message))   # 2 Dec 2026: the island of the ask stays on its map links
             if valid_internal_path(url or "") or self.allowed_url(url):
@@ -874,7 +918,7 @@ Respond with ONLY a JSON object:
                 return None
             target = self.entry_target(e)
         else:
-            ref = item.get("path") or item.get("url")
+            ref = self.retarget(item.get("path") or item.get("url"))
             if isinstance(ref, str) and ref.startswith("/") and valid_internal_path(ref):
                 target = ref
                 e = self.destination(ref)

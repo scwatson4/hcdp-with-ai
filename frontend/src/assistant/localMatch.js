@@ -9,6 +9,7 @@
 // hard-coded one.
 import INDEX from './catalog.index.json'
 import { formatDate, hawaiiToday, lastCompleteMonth, yesterday } from '../pages/content/contentUtils'
+import { toToolAddress } from '../site/handoff'
 
 export const MIN_CHARS = 2
 export const MAX_MATCHES = 5
@@ -91,7 +92,7 @@ export function localMatch(query, { index = INDEX, limit = MAX_MATCHES, now = ne
     if (e.path) {
       row.path = fillTemplate(e.path, now)
       if (e.path.includes('{date}')) { row.title = datedTitle(e.title, e.path, now); row.date = latestDateFor(e.path, now) }
-    } else row.url = e.url
+    } else row.url = toToolAddress(e.url)   // the tool's row opens the tool the server names (AI_INTERFACE_URL)
     return row
   })
 }
